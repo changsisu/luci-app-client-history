@@ -1,0 +1,17 @@
+# SQLite 3.53.1 can return success without reading stdin when -cmd
+# contains SQL. Keep all commands in one stream and check its final result.
+sql_batch() {
+ (
+  result=$({
+   printf '%s\n' '.timeout 3000' "PRAGMA max_page_count=$LIMIT;"
+   if [ "$#" -gt 1 ]; then
+    printf '%s\n' "$2"
+   else
+    cat || exit 1
+   fi
+   printf "\nSELECT 'client-history-complete';\n"
+  } | sqlite3 -batch -list -noheader -bail "$1") || exit 1
+  [ "${result##*'
+'}" = client-history-complete ]
+ )
+}

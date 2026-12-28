@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.7.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.7.2 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -18,11 +18,11 @@ Open **Applications → Client History** on compatible GL.iNet SDK4 firmware or 
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.7.1-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.7.2-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.7.1 -m "Client History 0.7.1"
-git push origin v0.7.1
+git tag -a v0.7.2 -m "Client History 0.7.2"
+git push origin v0.7.2
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -38,7 +38,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.7.0.tar.gz -C ch-probe
+tar xzf client-history-probe-0.7.2.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -60,14 +60,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.7.0-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.7.2-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.7.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.7.2-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.

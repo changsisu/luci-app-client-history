@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+. /usr/lib/client-history/sql-batch
 : "${DB:?}" "${LIMIT:?}"
 umask 077
 T=$(mktemp /tmp/ch-logs.XXXXXX)
@@ -7,4 +8,4 @@ S=$(mktemp /tmp/ch-events.XXXXXX)
 trap 'rm -f "$T" "$S"' EXIT HUP INT TERM
 logread > "$T"
 ucode /usr/lib/client-history/log-events.uc "$T" > "$S"
-sqlite3 -bail -cmd "PRAGMA max_page_count=$LIMIT;" -cmd '.timeout 3000' "$DB" < "$S"
+sql_batch "$DB" < "$S"

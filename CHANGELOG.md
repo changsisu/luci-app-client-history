@@ -1,3 +1,13 @@
+# 0.7.2
+
+- Both dashboards show seconds for short sessions, friendly Wi-Fi bands and Ethernet ports, and colour-coded status badges. Raw interfaces remain available in tooltips and CSV.
+- Skip duplicate service stops during upgrades.
+- Include the 0.7.1 database fix for OpenWrt 25.12.2 and test SQLite 3.53.1 in GitHub Actions.
+
+# 0.7.1
+
+- Fix silently skipped collector and import SQL on SQLite 3.53.1. Verify completion before reporting a successful write or checkpoint.
+
 # 0.7.0
 
 * Redesigned the GL.iNet and LuCI dashboards with online and historical totals, daily and hourly activity heatmaps, device rankings and light or dark styling.

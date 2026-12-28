@@ -58,3 +58,11 @@
 .ch7 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
 @container (max-width:800px){.ch7 .split{grid-template-columns:1fr}.ch7 .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){.ch7{padding:6px}.ch7 .panel,.ch7 .stat{padding:11px}.ch7 .tabs{gap:11px}.ch7 .stat strong{font-size:21px}.ch7 .metrics{gap:8px}.ch7 .filters label:first-child{flex-basis:100%}.ch7 .tabs button{font-size:12px}}
+.ch7 .tag.status-online{background:#daf5e8;color:#106344}
+.ch7 .tag.status-offline{background:#fce5e5;color:#932f39}
+.ch7 .tag.status-idle{background:#fff0ce;color:#824c08}
+.ch7 .tag.status-unknown{background:#e8edf2;color:#435367}
+.ch7.dark .status-online{background:#16483b;color:#98edc5}
+.ch7.dark .status-offline{background:#572d38;color:#ffc1c5}
+.ch7.dark .status-idle{background:#523e1f;color:#ffda95}
+.ch7.dark .status-unknown{background:#354253;color:#dce5f0}

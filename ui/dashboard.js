@@ -2,7 +2,7 @@ function mountHistory(root,request) {
   const weekdays=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const ramp=['rgba(131,155,164,.13)','#b6e5db','#79cebe','#39b3a4','#128a80','#095954'];
   const pad=n=>String(n).padStart(2,'0');
-  const span=s=>Math.floor(s/3600)+'h '+pad(Math.floor(s/60)%60)+'m';
+  const span=s=>s<60?Math.floor(s)+'s':Math.floor(s/3600)+'h '+pad(Math.floor(s/60)%60)+'m';
   const nominal=x=>x||'—';
   const blank=()=>({q:'',ip:'',mac:'',link:'',state:''});
   const rows=r=>Array.isArray(r.rows)?r.rows:[];
@@ -127,14 +127,28 @@ function mountHistory(root,request) {
     a.download='client-history-'+kind+'-'+from+'-'+to+'.csv';document.body.append(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href),1500);
   }
+  function connection(raw) {
+    const kind=network(raw);
+    const port=String(raw||'').match(/^(?:wired *\/ *)?(lan|eth)([0-9]+)$/i);
+    const text=port?'Ethernet · '+port[1].toUpperCase()+' '+port[2]:
+      kind==='Other Wi-Fi'?'Wi-Fi':kind==='Unknown'?nominal(raw):kind;
+    const node=e('span','',text);
+    if(raw && raw!==text)node.title=raw;
+    return node;
+  }
+  function badge(state) {
+    const value=['online','offline','idle'].includes(state)?state:'unknown';
+    return e('span','tag status-'+value,value);
+  }
   function deviceLink(r){
     return e('div','',db.has(r.mac)?btn(name(r),()=>openDevice(r.mac),'link'):name(r),name(r)!==r.mac?muted(r.mac):null);
   }
   function sessionTable(items,full=false) {
     return table(full?['Started','Last seen','Interface','IP','Duration','Outcome']:
       ['Device','Interface','IP','Started','Last seen','Duration','Outcome'],items,r=>{
-      const end=r.ended==null?(stale?'unknown':r.state||'online'):r.reason;
-      const times=[stamp(r.start),stamp(r.last_seen)],net=[r.iface,r.ip];
+      const end=r.ended==null?badge(stale?'unknown':r.state||'online'):
+        e('div','',badge('offline'),r.reason?muted(r.reason):null);
+      const times=[stamp(r.start),stamp(r.last_seen)],net=[connection(r.iface),r.ip];
       return [...(full?[...times,...net]:[deviceLink(r),...net,...times]),span(Math.max(0,r.last_seen-r.start)),end];
     });
   }
@@ -203,7 +217,7 @@ function mountHistory(root,request) {
     if(tab==='Devices'){
       body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(devices,'devices'))),
         table(['Device','Current state','IP address','Interface','First recorded','Last seen'],devices,
-          r=>[deviceLink(r),e('span',r.state==='online'?'live':'',r.state),r.ip,r.iface,stamp(r.first_observed),stamp(r.last_observed)])));
+          r=>[deviceLink(r),badge(r.state),r.ip,connection(r.iface),stamp(r.first_observed),stamp(r.last_observed)])));
       return;
     }
     if(rangeKey!==from+to){body.append(e('div','empty','Loading activity…'));return;}
@@ -211,7 +225,7 @@ function mountHistory(root,request) {
       const found=events.filter(ok);
       body.append(panel(between(title('Imported observations · '+found.length),btn('Export CSV',()=>exportRows(found,'imports'))),
         muted('Point observations are excluded from session totals. Native RX and TX are cumulative bytes.'),
-        table(['Device','Time','Source','IP','Interface','RX','TX'],found,r=>[deviceLink(r),stamp(r.seen),r.source,r.ip,r.iface,r.rx,r.tx])));
+        table(['Device','Time','Source','IP','Interface','RX','TX'],found,r=>[deviceLink(r),stamp(r.seen),r.source,r.ip,connection(r.iface),r.rx,r.tx])));
       return;
     }
     const found=sessions.filter(ok);
@@ -277,9 +291,9 @@ function mountHistory(root,request) {
     back.disabled=cursor.length===1;next.disabled=past.length<=200;
     const range=sessions.filter(r=>r.mac===detail);
     const stats=analyze(range,cal,null);
-    const detailPanel=panel(between(title(name(d)),e('span','tag',d.state)),
+    const detailPanel=panel(between(title(name(d)),badge(d.state)),
       fields([['MAC address',d.mac],['Hostname',d.hostname],['GL.iNet name',d.vendor_alias],['Latest IP',d.ip],
-        ['Interface',d.iface],['First recorded',stamp(d.first_observed)],['Last seen',stamp(d.last_observed)],['Native timestamp',stamp(d.native_time)]]),
+        ['Interface',connection(d.iface)],['First recorded',stamp(d.first_observed)],['Last seen',stamp(d.last_observed)],['Native timestamp',stamp(d.native_time)]]),
       e('div','row filters',label('Local alias',text),btn('Save alias',()=>saveName(text.value),'primary'),btn('Clear alias',()=>saveName(''))),
       muted('Local names take precedence over imported names. Clearing restores the original name.'));
     const day=typeof selection==='string'?selection:to;

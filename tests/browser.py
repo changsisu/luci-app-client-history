@@ -19,6 +19,7 @@ with sync_playwright() as p:
   const devs=['Office laptop','Studio tablet','Living room TV','Printer','Kitchen speaker','Test phone'].map((name,i)=>({name,hostname:name,mac:'02:00:11:33:44:5'+i,iface:['Wired / lan1','wlan0 / 5GHz','wlan1 / 2.4GHz','Wired / lan2','wlan0 / 5GHz','wlan2 / 6GHz'][i],ip:'192.168.8.'+(20+i),online:i<4?1:0,state:i<4?'online':'offline',first_observed:now-1000000,last_observed:now-5}));
   const sessions=[];
   for(let i=0;i<70;i++){let start=now-8000-i*7400; sessions.push({...devs[(i*7)%6],id:80-i,start,last_seen:start+(i%5+1)*1200,ended:start+6000,reason:'Disconnected'});}
+  Object.assign(sessions[0],{last_seen:sessions[0].start+15,ended:null,reason:null});
   window.mock=async (f,a)=>{
     if(window.fail)throw Error('expired');
     if(f==='set_alias'){const d=devs.find(d=>d.mac===a.mac);d.local_alias=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));d.name=d.local_alias||d.hostname;return {ok:true};}
@@ -38,6 +39,10 @@ with sync_playwright() as p:
   def click(name):page.get_by_role('button',name=name,exact=True).first.click()
   page.locator('.tile').first.wait_for()
   assert page.locator('.tile').count()==168
+  assert page.locator('td').get_by_text('15s',exact=True).count()>=1
+  assert page.locator('td .status-online').count() and page.locator('td .status-offline').count()
+  assert page.locator('td [title="wlan0 / 5GHz"]').first.inner_text()=='5 GHz'
+  assert page.locator('td [title="Wired / lan1"]').first.inner_text()=='Ethernet · LAN 1'
   if os.getenv('PREVIEW'): page.screenshot(path=platform+'-dashboard.png')
   page.locator('.tile').first.click()
   assert page.get_by_role('button',name='Mon 00:00 ×').count()==1

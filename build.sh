@@ -20,7 +20,7 @@ python3 ui/bundle.py "$root"
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
 chmod 755 "$root"/{etc/init.d/client-history,usr/sbin/client-historyd,usr/libexec/rpcd/client-history,usr/lib/client-history/{snapshot,import-logs,import-native,gl-menu}}
-for f in scripts/postinst scripts/postrm scripts/prerm files/usr/lib/client-history/storage probe/probe.sh; do sh -n "$f"; done
+for f in scripts/postinst scripts/postrm scripts/prerm files/usr/lib/client-history/storage files/usr/lib/client-history/sql-batch probe/probe.sh; do sh -n "$f"; done
 while IFS= read -r -d "" f; do sh -n "$f"; done < <(find "$root" -type f -perm /111 -print0)
 node --check "$root"/www/luci-static/resources/view/client-history/history.js
 node --check "$root"/usr/lib/client-history/gl-view.js

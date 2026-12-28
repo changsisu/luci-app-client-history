@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Optional on main only. Create a new release tag matching control, e.g. v0.7.0. Leave empty to build only.'
+        description: 'Optional on main only. Create a new release tag matching control, e.g. v0.7.2. Leave empty to build only.'
         required: false
         type: string
 permissions:
@@ -40,6 +40,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y lua5.1 sqlite3 libjson-c-dev cmake pkg-config
       - name: Test discovery on two ucode versions
         run: bash tests/ucode-ci.sh
+      - name: Test SQLite 3.53.1 input, storage and service behavior
+        run: bash tests/sqlite-ci.sh
       - name: Build and validate OpenWrt APK and GL.iNet IPK
         run: bash build.sh
       - name: Exercise both packaged dashboards in Chrome

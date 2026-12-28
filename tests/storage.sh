@@ -15,6 +15,17 @@ sqlite3 "$DISK" "INSERT INTO sessions VALUES(1,'A',1,2,2,'old');"
 prepare upgrade
 valid "$DIR/previous.db"
 prepare start
+# A successful CLI exit alone does not confirm that SQLite consumed stdin.
+if ( sqlite3() { cat >/dev/null; echo 2048; }; write_db <<'SQL'
+SELECT 1;
+SQL
+); then exit 1; fi
+write_db <<'SQL'
+BEGIN IMMEDIATE;
+INSERT INTO devices VALUES('A','test','','lan1',0,1);
+COMMIT;
+SQL
+[ "$(sqlite3 "$DB" 'SELECT count(*) FROM devices')" = 1 ]
 write_db "INSERT INTO sessions VALUES(2,'A',4,5,NULL,NULL); INSERT INTO session_detail VALUES(2,'lan1','192.168.8.10','lan','online',NULL);"
 [ "$(sqlite3 "$DISK" 'SELECT count(*) FROM sessions')" = 1 ]
 checkpoint

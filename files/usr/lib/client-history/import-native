@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+. /usr/lib/client-history/sql-batch
 umask 077
 : "${DB:?}" "${LIMIT:?}"
 N=/etc/oui-tertf/client.db
@@ -9,4 +10,4 @@ case "$RET" in 30|90|365|730) ;; *) RET=365;; esac
 T=$(mktemp /tmp/ch-native.XXXXXX)
 trap 'rm -f "$T"' EXIT HUP INT TERM
 sqlite3 -readonly -bail -cmd '.timeout 3000' "$N" "SELECT 'INSERT OR IGNORE INTO observations(mac,seen,name,ip,iface,rx,tx) VALUES('||quote(upper(mac))||','||quote(seen)||','||quote(name)||','||quote(ip)||','||quote(iface)||','||quote(rx)||','||quote(tx)||');' FROM client WHERE length(mac)=17 AND typeof(seen)='integer' AND seen>=1704067200 AND seen>=strftime('%s','now')-$RET*86400 AND seen<=strftime('%s','now')+0;" > "$T"
-{ echo 'BEGIN IMMEDIATE;'; cat "$T"; echo 'COMMIT;'; } | sqlite3 -bail -cmd "PRAGMA max_page_count=$LIMIT;" -cmd '.timeout 3000' "$DB"
+{ echo 'BEGIN IMMEDIATE;'; cat "$T" || exit 1; echo 'COMMIT;'; } | sql_batch "$DB"

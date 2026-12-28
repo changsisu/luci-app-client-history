@@ -5,7 +5,9 @@ set -e
 umask 077
 
 command -v sqlite3 >/dev/null || { echo 'sqlite3 CLI required'; exit 1; }
-/etc/init.d/client-history stop || true
+if /etc/init.d/client-history running >/dev/null 2>&1; then
+ /etc/init.d/client-history stop || exit 1
+fi
 . /usr/lib/client-history/storage
 prepare upgrade || { echo "Check storage, database integrity and configured limit"; exit 1; }
 /etc/init.d/client-history enable
