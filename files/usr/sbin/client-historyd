@@ -1,0 +1,36 @@
+#!/bin/sh
+umask 077
+D=/etc/client-history
+DB=$D/history.db
+mkdir -p "$D" || exit 1
+chmod 700 "$D"
+rm -f /tmp/client-history.last /tmp/client-history.backend
+sqlite3 -bail -cmd '.timeout 3000' "$DB" < /usr/lib/client-history/schema.sql || exit 1
+sqlite3 -bail "$DB" "UPDATE sessions SET ended=last_seen,reason='collector restarted' WHERE ended IS NULL;" || exit 1
+NEXT=0
+LAST=0
+T=$(mktemp /tmp/ch-snapshot.XXXXXX) || exit 1
+trap 'rm -f "$T"' EXIT
+trap 'exit 0' HUP INT TERM
+while :; do
+ NOW=$(date +%s)
+ if [ "$NOW" -ge "$NEXT" ]; then
+  if [ -f /etc/oui-tertf/client.db ]; then
+  /usr/lib/client-history/import-native || logger -t client-history 'Native import failed'
+  if ucode /usr/lib/client-history/aliases.uc > "$T" 2>/dev/null; then
+   sqlite3 -bail -cmd '.timeout 3000' "$DB" < "$T" >/dev/null || logger -t client-history 'Alias update failed'
+  fi
+  else
+   /usr/lib/client-history/import-logs || logger -t client-history 'Log event import failed'
+  fi
+  NEXT=$((NOW+300))
+ fi
+ if /usr/lib/client-history/snapshot "$LAST" > "$T" && sqlite3 -bail -cmd '.timeout 3000' "$DB" < "$T" >/dev/null; then
+  LAST=$(date +%s)
+  echo "$LAST" > /tmp/client-history.last
+  sed -n '1s/^-- backend //p' "$T" > /tmp/client-history.backend
+ else
+  logger -t client-history 'Snapshot failed; no offline inference made'
+ fi
+ sleep 15
+done

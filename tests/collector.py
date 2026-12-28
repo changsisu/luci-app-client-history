@@ -1,0 +1,65 @@
+"""Run with python3 tests/collector.py and ucode + fs on PATH."""
+import json, sqlite3, tempfile, subprocess, os
+from pathlib import Path
+D = Path(__file__).resolve().parents[1]/'files/usr/lib/client-history'
+work = tempfile.TemporaryDirectory()
+root = Path(work.name)
+db = sqlite3.connect(root/'test.db')
+db.executescript((D/'schema.sql').read_text())
+t = 1800000000
+wifi = '02:AA:BB:CC:DD:11'
+eth = '02:AA:BB:CC:DD:22'
+ap = {'clients':{wifi:{'assoc': True, 'authorized': True}}}
+for port, num in [('lan1',1), ('wlan0',2)]:
+    path = root/'br-lan/brif'/port
+    path.mkdir(parents=True)
+    (path/'port_no').write_text(hex(num))
+    (root/port).mkdir()
+    (root/port/'type').write_text('1')
+(root/'wlan0/phy80211').mkdir()
+(root/'br-lan/bridge').mkdir()
+fdb = root/'br-lan/brforward'
+def record(mac, port, local=0):
+    return bytes.fromhex(mac.replace(':','')) + bytes([port,local])+bytes(8)
+fdb.write_bytes(record(eth,1)+record(wifi,2)+record('02:11:11:11:11:11',1,1))
+(root/'leases').write_text("0 "+eth+" 192.168.8.2 Sam's-PC *\n0 02:11:22:33:44:55 192.168.8.5 absent *\n")
+def collect(now,last,gl=None,radio=ap,fail=False,extra=None):
+    calls={'gl-clients':gl, 'hostapd.wlan0':radio}
+    calls.update(extra or {})
+    script=(D/'snapshot.uc').read_text().split('\n',1)[1]
+    script=script.replace('/sys/class/net/',str(root)+'/').replace('/tmp/dhcp.leases',str(root/'leases')).replace('time()',str(now))
+    src=root/'fixture.uc'
+    src.write_text("let replies="+json.dumps(calls)+"; let connect=()=>({call:(a,b,c)=>replies[a]});\n"+script)
+    args=[os.environ.get('UCODE','ucode'),str(src),'enumerated',str(last)]
+    if radio is not None: args.append('wlan0')
+    res=subprocess.run(args,capture_output=True,text=True)
+    if res.stderr: raise RuntimeError(res.stderr)
+    assert res.returncode == int(fail), (res.returncode,res.stdout)
+    if fail: return
+    db.executescript(res.stdout+'\nDROP TABLE seen;')
+    return res.stdout.splitlines()[0]
+def rows(query): return db.execute(query).fetchall()
+assert 'Wi-Fi + Ethernet' in collect(t,0,{'clients':{wifi:{'online':1}}})
+assert rows('select iface,name from devices order by mac')==[('wlan0',''),('Wired / lan1',"Sam's-PC")]
+original=(root/'test.db').read_bytes()
+for dt in range(15,300,15):
+    collect(t+dt,t+dt-15)
+    assert original==(root/'test.db').read_bytes()
+collect(t+300,t+285)
+assert rows('select last_seen from sessions')==[(t+300,)]*2
+collect(t+315,t+300,radio={},fail=True)
+assert 'GL.iNet' in collect(t+330,t+300,{'clients':{wifi:{'online':True,'iface':'5GHz'}}})
+assert rows('select count(*) from sessions')==[(2,)]
+fdb.write_bytes(b'')
+collect(t+345,t+330,radio=None)
+assert rows('select ended from sessions where mac=?'.replace('?',"'"+eth+"'"))==[(t+330,)]
+fdb.write_bytes(record(eth,1))
+assert 'Ethernet' in collect(t+360,t+345,radio=None)
+assert rows('select count(*) from sessions where ended is null')==[(2,)]
+collect(t+600,t+360)
+assert rows("select count(*) from sessions where reason='observation gap'")==[(2,)]
+assert 'Wi-Fi' in collect(t+615,t+600,radio={},extra={'iwinfo':{'results':[{'mac':wifi,'authorized':True}]}})
+fdb.write_bytes(b'bad')
+collect(t+630,t+615,fail=True)
+assert rows('pragma integrity_check')==[('ok',)]
+print('PASS: GL fallback, Ethernet, Wi-Fi, leases, no-op polls, checkpoint, disconnect, gap')

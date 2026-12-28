@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+umask 077
+T=$(mktemp /tmp/ch-logs.XXXXXX)
+S=$(mktemp /tmp/ch-events.XXXXXX)
+trap 'rm -f "$T" "$S"' EXIT HUP INT TERM
+logread > "$T"
+ucode /usr/lib/client-history/log-events.uc "$T" > "$S"
+sqlite3 -bail -cmd '.timeout 3000' /etc/client-history/history.db < "$S"

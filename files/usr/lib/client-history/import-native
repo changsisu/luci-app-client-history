@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+umask 077
+DB=/etc/client-history/history.db
+N=/etc/oui-tertf/client.db
+[ -f "$N" ] || exit 0
+RET=$(sqlite3 -readonly -cmd '.timeout 3000' "$DB" 'SELECT retention FROM settings WHERE id=1;')
+case "$RET" in 30|90|365|730) ;; *) RET=365;; esac
+T=$(mktemp /tmp/ch-native.XXXXXX)
+trap 'rm -f "$T"' EXIT HUP INT TERM
+sqlite3 -readonly -bail -cmd '.timeout 3000' "$N" "SELECT 'INSERT OR IGNORE INTO observations(mac,seen,name,ip,iface,rx,tx) VALUES('||quote(upper(mac))||','||quote(seen)||','||quote(name)||','||quote(ip)||','||quote(iface)||','||quote(rx)||','||quote(tx)||');' FROM client WHERE length(mac)=17 AND typeof(seen)='integer' AND seen>=1704067200 AND seen>=strftime('%s','now')-$RET*86400 AND seen<=strftime('%s','now')+0;" > "$T"
+{ echo 'BEGIN IMMEDIATE;'; cat "$T"; echo 'COMMIT;'; } | sqlite3 -bail -cmd '.timeout 3000' "$DB"

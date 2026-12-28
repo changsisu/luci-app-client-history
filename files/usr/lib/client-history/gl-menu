@@ -1,0 +1,42 @@
+#!/bin/sh
+# Register only on GL SDK4 installations. Never rewrite vendor files.
+set -eu
+D=/usr/lib/client-history
+R=/usr/lib/oui-httpd/rpc/clienthistory
+M=/usr/share/oui/menu.d/zz-clienthistory.json
+V=/www/views/gl-sdk4-ui-clienthistory.common.js.gz
+same() {
+ [ -f "$1" ] && [ -f "$2" ] || return 1
+ a=$(sha256sum "$1") || return 1
+ b=$(sha256sum "$2") || return 1
+ [ "${a%% *}" = "${b%% *}" ]
+}
+case "$1" in
+ remove)
+   if same "$M" "$D/gl-menu.json"; then rm -f "$M"; fi
+   if same "$V" "$D/gl-view.js.gz"; then rm -f "$V"; fi
+   if same "$R" "$D/gl-rpc.lua"; then rm -f "$R"; fi
+   exit 0;;
+ install) ;;
+ *) exit 2;;
+esac
+[ -d /usr/lib/oui-httpd/rpc ] && [ -d /usr/share/oui/menu.d ] && [ -d /www/views ] || exit 0
+[ -f /etc/glversion ] || [ -f /etc/config/glconfig ] || exit 0
+ls /www/views/gl-sdk4-ui-*.common.js* >/dev/null 2>&1 || exit 0
+for f in "$R" "$M" "$V"; do [ ! -L "$f" ] || exit 1; done
+[ ! -e "$R" ] || same "$R" "$D/gl-rpc.lua" || exit 1
+[ ! -e "$M" ] || same "$M" "$D/gl-menu.json" || exit 1
+[ ! -e "$V" ] || same "$V" "$D/gl-view.js.gz" || exit 1
+publish() {
+ [ ! -e "$2" ] || return 0
+ tmp=$(mktemp "$2.XXXXXX")
+ trap 'rm -f "$tmp"' EXIT
+ cp "$1" "$tmp"
+ chmod 644 "$tmp"
+ mv "$tmp" "$2"
+ trap - EXIT
+}
+publish "$D/gl-rpc.lua" "$R"
+publish "$D/gl-view.js.gz" "$V"
+publish "$D/gl-menu.json" "$M"
+echo 'GL.iNet SDK4 detected. Registered Applications > Client History.'

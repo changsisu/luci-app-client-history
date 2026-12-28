@@ -1,0 +1,14 @@
+#!/bin/sh
+set -f
+D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+# iw may be absent on vendor or Ethernet-only builds.
+mode=unknown
+aps=
+if W=$(iw dev 2>/dev/null); then
+ mode=enumerated
+ aps=$(printf '%s\n' "$W" | awk '$1=="Interface" {i=$2} $1=="type" && $2=="AP" {print i}')
+fi
+if [ -z "$aps" ]; then
+ aps=$(ubus list "hostapd.*" 2>/dev/null | sed -n "s/^hostapd\.//p")
+fi
+exec ucode "$D/snapshot.uc" "$mode" "${1:-0}" $aps

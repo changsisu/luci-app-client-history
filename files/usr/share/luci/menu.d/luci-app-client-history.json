@@ -1,0 +1,1 @@
+{"admin/status/client-history": {"title": "Client History", "order": 90, "action": {"type": "view", "path": "client-history/history"}, "depends": {"acl": ["luci-app-client-history"]}}}
