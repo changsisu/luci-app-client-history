@@ -9,3 +9,9 @@ CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),interval 
 INSERT OR IGNORE INTO settings(id) VALUES(1);
 CREATE TABLE IF NOT EXISTS wifi_events(mac TEXT NOT NULL,seen INTEGER NOT NULL,iface TEXT NOT NULL,event TEXT NOT NULL,PRIMARY KEY(mac,seen,iface,event));
 CREATE INDEX IF NOT EXISTS wifi_event_dates ON wifi_events(seen);
+CREATE TABLE IF NOT EXISTS session_detail(
+ sid INTEGER PRIMARY KEY, iface TEXT, ip TEXT, source TEXT, state TEXT, missing INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS expire_detail AFTER DELETE ON sessions
+ BEGIN DELETE FROM session_detail WHERE sid=OLD.id; END;
+CREATE INDEX IF NOT EXISTS session_mac ON sessions(mac,start);

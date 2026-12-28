@@ -112,7 +112,7 @@ module.exports = (function () {
         finally {this.saving=false;}
       },
       download(records) {
-        const keys=['type','name','mac','ip','iface','start','last_seen','ended','reason','seen','source','rx','tx'];
+        const keys=['type','name','mac','ip','iface','start','last_seen','ended','state','reason','seen','source','rx','tx'];
         const text=[keys.join(',')].concat(records.map(r=>keys.map(k=>csv(r[k])).join(','))).join('\r\n');
         const a=document.createElement('a');
         a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
@@ -130,7 +130,12 @@ module.exports = (function () {
       ]),items.length>500?note('First 500 rows shown. Narrow the search to see more.'):null]):note(this.busy?'Loading…':'No matching records.');
       function StringOrNode(v) {return typeof v==='object'?v:String(v);}
       const c=clock(this.zone), stamp=c.stamp, d=this.info;
-      const stale=!d.last_poll||d.now-d.last_poll>45;
+      const health=d.health||{};
+      const stale=!d.last_poll||d.now-d.last_poll>3*(health.poll||15);
+      const state=r=>stale?'Unknown':(r.state||(r.online?'online':'offline'));
+      const storage=health.storage?[health.storage,health.used_kb+' KiB / '+health.max_mb+' MiB',health.free_kb+' KiB free',
+        'Collector '+health.collector,'Imports '+health.imports,'Storage '+health.persistence].join(' · '):'Waiting for collector health';
+      const alert=health.storage && (health.collector!=='ok'||health.imports!=='ok'||health.recovered||!['ok','volatile'].includes(health.persistence));
       const match=r=>[r.name,r.mac,r.ip,r.iface].join(' ').toLowerCase().includes(this.filter.trim().toLowerCase());
       const count=this.devices.filter(x=>x.online).length;
       const metric=(label,value,cls)=>el('div','panel',[el('strong',cls,[String(value)]),el('span','muted',[label])]);
@@ -138,19 +143,22 @@ module.exports = (function () {
         h('style',[css]),bar([h('h2',['Client History']),btn(this.busy?'Refreshing…':'Refresh',()=>this.refresh(),'',this.busy)]),
         note([d.backend||'Detecting backend',this.zone,'Last poll '+stamp(d.last_poll)].join(' · ')),
         this.problem?el('div','warn',[this.problem]):stale&&!this.busy?el('div','warn',['Collector status is stale. Online counts are unavailable.']):null,
-        el('div','metrics',[metric('Online',stale?'—':count,'ok'),metric('Offline',stale?'—':this.devices.length-count),metric('Known devices',d.now?this.devices.length:'—')]),
+        el('div','metrics',[metric('Online',stale?'—':count,'ok'),metric('Offline',stale?'—':this.devices.filter(x=>state(x)==='offline').length),metric('Known devices',d.now?this.devices.length:'—')]),
+        el('div',alert?'warn':'muted',[storage+(health.recovered?' · Recovered from backup':'')]),
+        note(['idle','unknown'].map(k=>this.devices.filter(x=>state(x).toLowerCase()===k).length+' '+k).join(' · ')),
         el('div','bar tabs',['History','Devices','Settings'].map(t=>btn(t,()=>{this.tab=t;if(t==='History')this.refresh();},t===this.tab?'active':'')))
       ];
       const search=h('input',{attrs:{type:'search',placeholder:'Name, MAC or IP','aria-label':'Search clients'},domProps:{value:this.filter},on:{input:e=>{this.filter=e.target.value;}}});
       if(this.tab==='Devices'){
         content.push(search,table(['Name','MAC','IP address','Interface','Status','First observed','Last seen','Native timestamp'],
-          this.devices.filter(match).map(r=>[r.name,r.mac,r.ip,r.iface,stale?'Unknown':r.online?el('span','ok',['Online']):'Offline',stamp(r.first_observed),stamp(r.last_observed),stamp(r.native_time)])));
+          this.devices.filter(match).map(r=>[r.name,r.mac,r.ip,r.iface,el('span',state(r)==='online'?'ok':'',[state(r)]),stamp(r.first_observed),stamp(r.last_observed),stamp(r.native_time)])));
       } else if(this.tab==='Settings'){
         content.push(el('div','panel',[h('h3',['History retention']),note('Older sessions and imported observations are removed on the next successful poll.'),
           el('div','bar',[h('select',{attrs:{'aria-label':'Retention',disabled:this.saving||!this.retention},on:{change:e=>{this.choice=+e.target.value;this.notice='';}}},
           [30,90,365,730].map(n=>h('option',{domProps:{value:n,selected:n===this.choice}},[n+' days']))),
           btn(this.saving?'Saving…':'Apply',()=>this.save(),'chmain',this.saving||!this.retention||this.choice===this.retention)]),
-          note(this.notice),note('Poll interval 15 seconds · Active session checkpoints every 5 minutes')]));
+          note(this.notice),note(storage),note('Poll '+(health.poll||15)+'s · Grace '+(health.grace||0)+'s · '+(health.storage==='ram'?'RAM only':('Checkpoint every '+(health.checkpoint||5)+' min · Last sync '+stamp(health.last_sync)))),
+          note('Configure collection and storage in /etc/config/client_history.')]));
       } else if(this.day) {
         const first=this.day.slice(0,7)+'-01', end=shift(first,32).slice(0,7)+'-01';
         const choose=day=>{if(!day||day<'1970-01-02'||day>'2285-12-31')return;this.day=day;if(this.loaded!==day.slice(0,7))this.refresh();};
@@ -175,8 +183,8 @@ module.exports = (function () {
         content.push(table(['Device','IP address','Interface','00:00 – 24:00','First seen','Last seen','Status'],list.map(r=>{
           const x=Math.max(a,r.start),y=Math.min(b,r.last_seen);
           return [r.name?h('div',[r.name,el('div','muted',[r.mac])]):r.mac,r.ip,r.iface,el('div','track',[h('span',{style:{left:100*(x-a)/(b-a)+'%',width:Math.max(1,100*(y-x)/(b-a))+'%'}})]),
-            stamp(r.start),stamp(r.last_seen),r.ended==null?(stale?'Unknown':'Online'):r.reason];
-        })),note('Active sessions are saved every five minutes. Wired presence is estimated from LAN traffic.'),
+            stamp(r.start),stamp(r.last_seen),r.ended==null?(stale?'Unknown':r.state||'Online'):r.reason];
+        })),note('Wired presence is estimated from LAN traffic.'),
         h('h3',['Imported observations']),table(['Device','MAC','IP address','Interface','Time','Source','RX bytes','TX bytes'],obs.map(r=>[r.name,r.mac,r.ip,r.iface,stamp(r.seen),r.source,r.rx,r.tx])));
       }
       return el('section','ch5',content);

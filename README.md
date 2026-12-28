@@ -1,12 +1,21 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Track wired and Wi-Fi clients locally with a calendar, session timelines and CSV export. Version 0.5.0-1 targets GL.iNet 23.05.4 with opkg and OpenWrt 25.12 with apk. It preserves the 0.3.0 SQLite schema. Hardware validation is pending.
+Client History 0.6.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves 0.5.0 data and adds per-session interface history. Live router validation is pending.
 
-## GitHub Actions
+## Builds and releases
 
-[Build Client History](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) runs on every push. Open **Actions → Build Client History → the run → Artifacts**. The single artifact contains both packages, the probe and SHA256SUMS. Pull requests and manual dispatch also run the checks. No secrets or release publishing are required.
+[GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-For a local build run `bash build.sh` on x86-64 Linux with Bash, GNU tar, zstd, curl, Node.js, Python 3 with SQLite, diff and coreutils. The build verifies a pinned [OpenWrt 25.12.0 ImageBuilder](https://downloads.openwrt.org/releases/25.12.0/targets/x86/64/) before using its host apk mkpkg and fakeroot. Set IMAGEBUILDER_ARCHIVE to reuse a local copy. The x86-64 tools run on the builder. The packages contain scripts and static files only, so they use noarch for APK and all for IPK. Revisit this if adding native code. Set the version in control using upstream-release format.
+To release a new version, set the Version line in `control` to e.g. `0.6.1-1`, update the changelog, commit and push the changes, then tag that commit.
+
+```sh
+git tag -a v0.6.1 -m "Client History 0.6.1"
+git push origin v0.6.1
+```
+
+Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
+
+For a local build run `bash build.sh` on x86-64 Linux with Bash, GNU tar, zstd, curl, Node.js, the sqlite3 CLI, Python 3 with SQLite, diff and coreutils. The build verifies a pinned [OpenWrt 25.12.0 ImageBuilder](https://downloads.openwrt.org/releases/25.12.0/targets/x86/64/) before using its host apk mkpkg and fakeroot. Set IMAGEBUILDER_ARCHIVE to reuse a local copy. The x86-64 tools run on the builder. The packages contain scripts and static files only, so they use noarch for APK and all for IPK. Revisit this if adding native code. Set the version in control using upstream-release format.
 
 ## Check the router first
 
@@ -17,7 +26,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.5.0.tar.gz -C ch-probe
+tar xzf client-history-probe-0.6.0.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -27,9 +36,9 @@ Confirm the backend and online count. With sqlite3 installed, expect integrity o
 
 Every poll checks the actual GL client list. A missing service, malformed MAC or invalid online flag falls back to standard AP discovery using iw or hostapd ubus objects. The collector tries hostapd and then iwinfo for each AP. If an AP cannot be read the snapshot fails without closing sessions. The LuCI status line shows the active backend. GL native import still depends on /etc/oui-tertf/client.db and its vendor schema.
 
-Wired detection runs independently. It reads the forwarding table for the logical lan bridge (default br-lan), maps learned MACs to Ethernet ports, excludes local addresses and radio ports, and merges by MAC. Existing online GL or Wi-Fi records take priority. A direct Ethernet LAN uses reachable IPv4 neighbors from ip. DHCP leases supply labels and addresses only. The interface column shows the most recently known interface for a device across its sessions.
+Wired detection runs independently. It reads the forwarding table for the logical lan bridge (default br-lan), maps learned MACs to Ethernet ports, excludes local addresses and radio ports, and merges by MAC. Existing online GL or Wi-Fi records take priority. Forwarding entries older than 60 seconds require a reachable neighbor. A direct Ethernet LAN uses reachable IPv4 and IPv6 neighbors. ARP cache entries and DHCP leases supply address and name hints only. A change of interface or reported band starts a new session. Session IP and interface are stored separately from the latest device details. Older sessions show an unknown interface when no historical data exists.
 
-Wired presence is an estimate. A bridge can retain idle MACs until they age out or miss silent devices. Managed switches and downstream APs can expose several clients on one Ethernet port. Hardware offload, additional VLANs, vendor interface names and nonstandard LAN layouts can limit coverage. A missing source may leave an open session unconfirmed until coverage returns. No active scans are sent.
+Wired presence is an estimate. A bridge can retain idle MACs until they age out or miss silent devices. Managed switches and downstream APs can expose several clients on one Ethernet port. Hardware offload, additional VLANs, vendor interface names and nonstandard LAN layouts can limit coverage. An observed device is online. Absence under continuing coverage is idle during the configured grace period, then offline. Loss of coverage marks an open session unknown and closes it as coverage lost after an hour. A failed poll never directly marks devices offline. A gap over three minutes splits sessions. Hostapd logs supply historical observations independently of live discovery. No active scans are sent.
 
 ## Install one package
 
@@ -39,14 +48,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.5.0-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.6.0-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.5.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.6.0-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
@@ -63,8 +72,33 @@ The GL dispatcher authorizes calls to the clienthistory object. The Lua module r
 
 Test after installation by reloading the GL dashboard, viewing history and changing retention. Sign out and verify the dashboard requires login again. If registration was skipped, check /usr/lib/oui-httpd/rpc, /usr/share/oui/menu.d and /www/views. Run `/usr/lib/client-history/gl-menu remove` over SSH to remove matching app-owned SDK4 files and `/usr/lib/client-history/gl-menu install` to register again. Existing conflicting files are preserved. SDK4 compatibility and session behavior must be confirmed on the actual Mudi 7.
 
-## Storage and validation limits
+## Storage and recovery
 
-The daemon polls every 15 seconds and groups active session checkpoints at five-minute boundaries. New sessions and observed disconnects are committed immediately. The previous successful poll time is held in RAM to close sessions. An unexpected restart may lose up to about five minutes of recent last-seen detail under normal polling. Imports, settings, retention, and device changes may still generate writes. /etc/client-history/history.db is persistent and listed for sysupgrade. Monitor flash writes and free space. Retention defaults to 365 days and does not purge the devices or aliases tables or old pre-upgrade backups. Package removal leaves history on the router.
+Back up your current database off the router before upgrading. Check available memory and disk space. The collector keeps one SQLite working copy in /tmp/client-history/live.db. Each checkpoint reconciles changed records to the selected database in one transaction. Normal shutdown also attempts a flush. A power outage can lose the entire interval since the last successful sync, including new connections. Storage warnings mean this interval can grow. Do not remove USB media while the collector is running.
 
-CI checks shell and JS syntax, JSON parsing, repeated schema creation, defaults, SQLite integrity, package extraction APK metadata and simulated GL menu installation/removal. Node tests check SDK4 requests, date handling, rendering, saving and session errors. The workflow installs Lua 5.1 to test RPC dispatch and input validation with mocks. If ucode with its fs module is available on the build host, the build also runs tests/collector.py. Run it separately with `UCODE=/path/to/ucode python3 tests/collector.py`. These fixtures simulate ubus, sysfs and DHCP replies and execute generated SQL in SQLite. It does not run ucode on a router, resolve vendor feeds or test a live upgrade. Test both devices before deploying broadly.
+Edit /etc/config/client_history using UCI and restart the service. Example for a ten-minute checkpoint and two-minute disconnect grace period:
+
+```sh
+uci set client_history.main.checkpoint='10'
+uci set client_history.main.grace='120'
+uci commit client_history
+/etc/init.d/client-history restart
+```
+
+| Option | Default | Range or behavior |
+| --- | --- | --- |
+| poll | 15 | 5–60 seconds |
+| grace | 90 | 0–3600 seconds after first missed poll |
+| checkpoint | 5 | 5–60 minutes |
+| max_mb | 8 | 1–1024 MiB per database, limited by available RAM and storage |
+| reserve_kb | 2048 | 512–65536 KiB minimum free space plus room for journaling |
+| storage | internal | internal, usb or ram |
+| mount | /mnt/sda1 | Exact mounted filesystem below /mnt, used only in usb mode |
+
+Internal storage uses /etc/client-history/history.db. USB uses the client-history directory below the selected mount. A missing mount prevents startup or pauses persistence. RAM mode is volatile. Each mode has separate history. To move an existing history, stop the service first and copy the verified persistent database into an empty destination before switching. Changing mode preserves a prior RAM copy in /tmp until reboot. The internal database is included in sysupgrade backups. Uninstallation leaves persistent history in place.
+
+The service validates the database at startup. A pre-upgrade backup and periodic rotation keep up to two verified generations alongside history.db. Allow room for the active database, two backups, staging and journal files. If the primary fails verification, recovery tries previous.db then older.db and quarantines the damaged file. Without a verified backup the service stops. Investigate recovery and free space before deleting any files. The size limit never silently discards history. Increase the configured limit before upgrading a larger database. Low space, size limits and import errors appear in the dashboard. For diagnostics run `cat /tmp/client-history/health` and `logread -e client-history`.
+
+## Tests
+
+CI runs collector fixtures against two pinned ucode revisions. SQLite tests exercise schema upgrades, RAM buffering, unchanged checkpoints, disconnect grace, roaming, backup rotation, corruption recovery, limits and missing mounts. A daemon test uses mock router I/O with the real SQLite CLI, RPC queries and shutdown flush. Node and Lua tests cover SDK4 requests, session errors and input validation. Package tests extract and compare both payloads and check APK metadata and SDK4 menu hooks. These checks cannot establish live radio behavior, firmware login compatibility or actual flash endurance.

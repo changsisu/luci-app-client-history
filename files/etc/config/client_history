@@ -1,0 +1,8 @@
+config history 'main'
+ option storage 'internal'
+ option mount '/mnt/sda1'
+ option poll '15'
+ option grace '90'
+ option checkpoint '5'
+ option max_mb '8'
+ option reserve_kb '2048'

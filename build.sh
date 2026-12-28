@@ -19,11 +19,15 @@ root=$work/root
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
 chmod 755 "$root"/{etc/init.d/client-history,usr/sbin/client-historyd,usr/libexec/rpcd/client-history,usr/lib/client-history/{snapshot,import-logs,import-native,gl-menu}}
-for f in scripts/* probe/probe.sh; do sh -n "$f"; done
+for f in scripts/postinst scripts/postrm scripts/prerm files/usr/lib/client-history/storage probe/probe.sh; do sh -n "$f"; done
 while IFS= read -r -d "" f; do sh -n "$f"; done < <(find "$root" -type f -perm /111 -print0)
 node --check "$root"/www/luci-static/resources/view/client-history/history.js
 node --check "$root"/usr/lib/client-history/gl-view.js
 node tests/view.js
+sh tests/storage.sh
+python3 tests/service.py
+bash tests/tag.sh "v$upstream"
+if bash tests/tag.sh v999999.0.0 2>/dev/null || bash tests/tag.sh v1-invalid 2>/dev/null; then exit 1; fi
 if command -v lua5.1 >/dev/null; then lua5.1 tests/rpc.lua; elif command -v texlua >/dev/null; then texlua tests/rpc.lua; fi
 gzip -n -9 "$root"/usr/lib/client-history/gl-view.js
 python3 tests/menu.py "$root"
@@ -41,7 +45,7 @@ assert db.execute('pragma integrity_check').fetchone() == ('ok',)
 assert db.execute('select * from settings').fetchall() == [(1,15,365)]
 PY
 mkdir "$work/ctrl"
-cp control scripts/{postinst,prerm,postrm} "$work/ctrl/"
+cp control scripts/conffiles scripts/{postinst,prerm,postrm} "$work/ctrl/"
 chmod 755 "$work/ctrl"/{postinst,prerm,postrm}
 printf '2.0\n' > "$work/debian-binary"
 pack() { tar --owner=0 --group=0 --numeric-owner --sort=name -czf "$@"; }

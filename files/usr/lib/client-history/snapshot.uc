@@ -8,9 +8,12 @@ for (let line in split(readfile('/tmp/dhcp.leases') || '', '\n')) {
  let f = match(line, /^[0-9]+[ \t]+([0-9A-Fa-f:]+)[ \t]+([^ \t]+)[ \t]+([^ \t]+)/);
  if (f) leases[uc(f[1])] = f;
 }
-function add(mac, iface, ip) {
+let sources = {}, bands = {};
+function add(mac, iface, ip, via) {
  let m = uc(mac), l = leases[m];
  if (clients[m] && clients[m].online) return;
+ sources[m] = via || 'ap';
+ if (bands[iface]) iface += ' / ' + bands[iface];
  clients[m] = {online:true, name:l && l[3] != '*' ? l[3] : '',
   ip:ip || (l ? l[2] : ''), iface:iface, online_time:0};
 }
@@ -19,7 +22,11 @@ function vendor() {
  if (type(v) != 'object' || type(v.clients) != 'object') return false;
  for (let m in v.clients)
   if (!match(m,macPattern) || type(v.clients[m]) != 'object' || type(v.clients[m].online) != 'bool') return false;
- for (let m in v.clients) clients[uc(m)] = v.clients[m];
+ for (let m in v.clients) {
+  let d = v.clients[m];
+  clients[uc(m)] = d;
+  sources[uc(m)] = 'gl';
+ }
  return true;
 }
 function stations(iface) {
@@ -41,8 +48,10 @@ function stations(iface) {
 }
 let gl = vendor();
 for (let i=2; i<length(ARGV); i++) {
- wireless[ARGV[i]] = true;
- if (!gl) stations(ARGV[i]);
+ let parts = split(ARGV[i], ':');
+ wireless[parts[0]] = true;
+ bands[parts[0]] = parts[1];
+ if (!gl) stations(parts[0]);
 }
 // Read the LAN bridge's Linux __fdb_entry records. The low and high
 // port bytes are separate. Ignore local addresses and radio ports.
@@ -57,19 +66,28 @@ function wired() {
  let lan = c.call('network.interface.lan','status', {});
  let dev = lan && (lan.device || lan.l3_device) || 'br-lan';
  if (type(dev) != "string" || !match(dev,/^[A-Za-z0-9_-]+(\.[0-9]+)?$/)) return false;
- if (!stat(sys+dev+'/bridge')) {
-  if (!lan || !lan.up || !ethernet(dev)) return false;
-  let neighbors = c.call('network.device','status',{name:dev});
-  if (!neighbors || !neighbors.up) return false;
-  // Direct Ethernet LAN without a bridge. Only confirmed IPv4 neighbors.
-  let p = popen('ip -4 neigh show dev '+dev);
-  if (!p) return false;
+ // Neighbor state can confirm recent traffic, not the physical port.
+ let neighbors = {}, addresses = {}, readable = false;
+ for (let family in ['-4','-6']) {
+  let p = popen('ip '+family+' neigh show dev '+dev+' 2>/dev/null');
+  if (!p) continue;
   let lines = p.read('all') || '';
-  if (p.close() != 0) return false;
+  if (p.close() != 0) continue;
+  readable = true;
   for (let line in split(lines,'\n')) {
-   let a = match(line,/^([0-9.]+) +.*lladdr +([0-9A-Fa-f:]+) +REACHABLE$/);
-   if (a && match(a[2],macPattern)) add(a[2],'Wired / '+dev,a[1]);
+   let a = match(line,/^([0-9A-Fa-f:.]+) +.*lladdr +([0-9A-Fa-f:]+) +.*REACHABLE$/);
+   if (!a || !match(a[2],macPattern)) continue;
+   let m = uc(a[2]);
+   neighbors[m] = neighbors[m] || a[1];
   }
+ }
+ for (let line in split(readfile('/proc/net/arp') || '', '\n')) {
+  let a = match(line,/^([0-9.]+) +\S+ +0x2 +([0-9A-Fa-f:]+) +\S+ +(\S+)/);
+  if (a && a[3]==dev && match(a[2],macPattern)) addresses[uc(a[2])]=a[1];
+ }
+ if (!stat(sys+dev+'/bridge')) {
+  if (!lan || !lan.up || !ethernet(dev) || !readable) return false;
+  for (let m in neighbors) add(m,'Wired / '+dev,neighbors[m],'lan');
   return true;
  }
  let ports = {};
@@ -90,7 +108,11 @@ function wired() {
    let port = ports[ord(data,j+6)+256*ord(data,j+12)];
    if (!port || ord(data,j+7) || (ord(data,j)&1)) continue;
    let mac = sprintf('%02X:%02X:%02X:%02X:%02X:%02X',ord(data,j),ord(data,j+1),ord(data,j+2),ord(data,j+3),ord(data,j+4),ord(data,j+5));
-   if (mac != '00:00:00:00:00:00') add(mac,'Wired / '+port);
+   // Linux bridge age is in USER_HZ ticks, native byte order.
+   let age = 0;
+   for (let k=0;k<4;k++) age = age*256 + ord(data,j+8+(bigEndian?k:3-k));
+   if (mac != '00:00:00:00:00:00' && (age <= 6000 || neighbors[mac]))
+    add(mac,'Wired / '+port,neighbors[mac] || addresses[mac],'lan');
   }
  }
  let ok = !f.error();
@@ -98,6 +120,7 @@ function wired() {
  if (!ok) exit(1);
  return true;
 }
+let bigEndian = ord(readfile('/proc/self/exe', 6) || '000000', 5) == 2;
 let hasWire = wired();
 let hasAP = length(ARGV)>2;
 if (!gl && !hasAP && !hasWire) { warn("No usable GL, AP or LAN data source\n"); exit(1); }
@@ -114,22 +137,23 @@ for (let mac in r.clients) {
 }
 let last = int(ARGV[1]) || 0;
 if (last > now) last = 0;
-let checkpoint = int(now/300) != int(last/300);
-print('BEGIN IMMEDIATE;\nCREATE TEMP TABLE seen(mac TEXT PRIMARY KEY);\n');
+let grace = int(ARGV[0]);
+if (!(grace >= 0 && grace <= 3600)) grace = 90;
+print('BEGIN IMMEDIATE;\nCREATE TEMP TABLE seen(mac TEXT PRIMARY KEY,iface TEXT,ip TEXT,source TEXT);\n');
 if (last && now-last>180)
- print("UPDATE sessions SET last_seen=max(last_seen,",last,"),ended=max(last_seen,",last,"),reason='observation gap' WHERE ended IS NULL;\n");
+ print("UPDATE sessions SET ended=last_seen,reason='observation gap' WHERE ended IS NULL;\n");
 for (let row in rows) {
  let m=q(row[0]), d=row[1], t=type(d.online_time)=='int' && d.online_time>0 && d.online_time<=now ? d.online_time : 0;
- print('INSERT INTO devices VALUES(',m,',',q(d.name),',',q(d.ip),',',q(d.iface),',',t,',',now,') ON CONFLICT(mac) DO UPDATE SET name=CASE WHEN excluded.name=\'\' THEN devices.name ELSE excluded.name END,ip=CASE WHEN excluded.ip=\'\' THEN devices.ip ELSE excluded.ip END,iface=excluded.iface,native_time=excluded.native_time WHERE (excluded.name<>\'\' AND name IS NOT excluded.name) OR (excluded.ip<>\'\' AND ip IS NOT excluded.ip) OR iface IS NOT excluded.iface OR (',checkpoint?1:0,' AND native_time IS NOT excluded.native_time);\n');
- if (d.online) {
-  print('INSERT INTO seen VALUES(',m,');\n');
-  print('INSERT OR IGNORE INTO sessions(mac,start,last_seen) VALUES(',m,',',now,',',now,');\n');
- }
+ print("INSERT INTO devices VALUES(",m,",",q(d.name),",",q(d.ip),",",q(d.iface),",",t,",",now,") ON CONFLICT(mac) DO UPDATE SET name=coalesce(nullif(excluded.name,''),devices.name),ip=coalesce(nullif(excluded.ip,''),devices.ip),iface=coalesce(nullif(excluded.iface,''),devices.iface),native_time=excluded.native_time;\n");
+ if (d.online) print('INSERT INTO seen VALUES(',m,',',q(d.iface),',',q(d.ip),',',q(sources[row[0]]),');\n');
 }
-// A partial fallback must not mark unobservable interfaces offline.
-let scope = gl ? '1' : "(iface LIKE 'Wired / %' AND " + (hasWire?1:0) + ") OR (iface NOT LIKE 'Wired / %' AND " + (hasAP?1:0) + ")";
-print("UPDATE sessions SET last_seen=max(last_seen,",last,"),ended=max(last_seen,",last,"),reason='not reported online' WHERE ended IS NULL AND mac NOT IN (SELECT mac FROM seen) AND mac IN (SELECT mac FROM devices WHERE ",scope,");\n");
-if (checkpoint)
- print('UPDATE sessions SET last_seen=',now,' WHERE ended IS NULL AND mac IN (SELECT mac FROM seen);\n');
+let coverage = gl ? '1' : "(source='lan' AND "+(hasWire?1:0)+") OR (source='ap' AND "+(hasAP?1:0)+")";
+print("UPDATE sessions SET ended=last_seen,reason='interface changed' WHERE ended IS NULL AND id IN (SELECT x.sid FROM session_detail x JOIN sessions s ON s.id=x.sid JOIN seen v ON v.mac=s.mac WHERE v.iface<>x.iface AND v.iface<>'');\n");
+print("INSERT OR IGNORE INTO sessions(mac,start,last_seen) SELECT mac,",now,",",now," FROM seen;\n");
+print("UPDATE sessions SET last_seen=",now," WHERE ended IS NULL AND mac IN (SELECT mac FROM seen);\n");
+print("INSERT OR REPLACE INTO session_detail SELECT s.id,coalesce(nullif(v.iface,''),x.iface,''),coalesce(nullif(v.ip,''),x.ip,''),v.source,'online',NULL FROM sessions s JOIN seen v ON s.mac=v.mac LEFT JOIN session_detail x ON x.sid=s.id WHERE s.ended IS NULL;\n");
+print("UPDATE session_detail SET state=CASE WHEN ",coverage," THEN 'idle' ELSE 'unknown' END,missing=CASE WHEN ",coverage," THEN coalesce(missing,",now,") ELSE NULL END WHERE sid IN (SELECT id FROM sessions WHERE ended IS NULL AND mac NOT IN (SELECT mac FROM seen));\n");
+print("UPDATE sessions SET ended=last_seen,reason='disconnect grace elapsed' WHERE ended IS NULL AND id IN (SELECT sid FROM session_detail WHERE state='idle' AND missing<=",now-grace,");\n");
+print("UPDATE sessions SET ended=last_seen,reason='coverage lost' WHERE ended IS NULL AND last_seen<",now-3600," AND id IN (SELECT sid FROM session_detail WHERE state='unknown');\n");
 print('DELETE FROM wifi_events WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\n');
 print('DELETE FROM sessions WHERE ended IS NOT NULL AND ended<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nDELETE FROM observations WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nCOMMIT;\n');

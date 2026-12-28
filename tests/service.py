@@ -1,0 +1,60 @@
+"""Run the packaged daemon and its real SQLite/RPC handlers against mock router I/O."""
+import json, os, subprocess, tempfile, time, sqlite3, shutil
+from pathlib import Path
+with tempfile.TemporaryDirectory() as temp:
+    root=Path(temp)
+    lib=root/'lib'
+    run=root/'run'
+    flash=root/'flash'
+    shutil.copytree('files/usr/lib/client-history',lib)
+    def patch(text):
+        return (text.replace('/usr/lib/client-history',str(lib))
+                .replace('/tmp/client-history',str(run))
+                .replace('/etc/client-history',str(flash)))
+    def save(p,text):
+        p.write_text(patch(text))
+        p.chmod(0o755)
+    save(lib/'storage',(lib/'storage').read_text())
+    for name,source in [('daemon','files/usr/sbin/client-historyd'),('rpc','files/usr/libexec/rpcd/client-history')]:
+        save(root/name,Path(source).read_text())
+    save(root/'uci','#!/bin/sh\nexit 1\n')
+    save(root/'logger','#!/bin/sh\nexit 0\n')
+    save(root/'jsonfilter',"""#!/usr/bin/env python3
+import json,sys
+print(json.load(sys.stdin).get(sys.argv[-1][2:],''))
+""")
+    save(lib/'import-logs','#!/bin/sh\nexit 0\n')
+    save(lib/'snapshot',"""#!/bin/sh
+cat <<SQL
+-- backend OpenWrt + Ethernet
+BEGIN IMMEDIATE;
+INSERT OR IGNORE INTO devices VALUES('AA','Desk','192.168.8.44','lan1',0,1);
+INSERT INTO sessions VALUES(1,'AA',1,2,NULL,NULL);
+INSERT INTO session_detail VALUES(1,'lan1','192.168.8.44','lan','online',NULL);
+COMMIT;
+SQL
+""")
+    env=dict(os.environ,PATH=temp+':'+os.environ['PATH'])
+    def call(method, **args):
+        r=subprocess.run([root/'rpc','call',method],env=env,input=json.dumps(args),text=True,capture_output=True,check=True)
+        return json.loads(r.stdout)
+    proc=subprocess.Popen([root/'daemon'],env=env,start_new_session=True)
+    try:
+        for _ in range(100):
+            if (run/'health').exists() or proc.poll() is not None:break
+            time.sleep(.05)
+        result=call('devices')
+        assert result['health']['persistence']=='ok',result
+        assert result['rows'][0]['state']=='online'
+        assert call('history',start=1,end=10)['rows'][0]['iface']=='lan1'
+        assert call('observations',start=1,end=10)['rows']==[]
+        assert call('set_settings',retention=9)['error']
+        assert call('set_settings',retention=90)['ok']
+        assert call('settings')['rows'][0]['retention']==90
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid,15)
+        proc.wait(timeout=10)
+    with sqlite3.connect(flash/'history.db') as db:
+        assert db.execute('SELECT retention FROM settings').fetchone()==(90,)
+    print('PASS: daemon, status, session and observation queries, settings and shutdown flush')

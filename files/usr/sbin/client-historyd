@@ -1,36 +1,75 @@
 #!/bin/sh
-umask 077
-D=/etc/client-history
-DB=$D/history.db
-mkdir -p "$D" || exit 1
-chmod 700 "$D"
-rm -f /tmp/client-history.last /tmp/client-history.backend
-sqlite3 -bail -cmd '.timeout 3000' "$DB" < /usr/lib/client-history/schema.sql || exit 1
-sqlite3 -bail "$DB" "UPDATE sessions SET ended=last_seen,reason='collector restarted' WHERE ended IS NULL;" || exit 1
+. /usr/lib/client-history/storage
+prepare start || { logger -t client-history 'Storage unavailable, over limit or invalid. Check mount, free space and backups.'; exit 1; }
+rm -f "$RUN/last" "$RUN/backend"
+write_db "UPDATE sessions SET ended=last_seen,reason='collector restarted' WHERE ended IS NULL;" || exit 1
 NEXT=0
+SYNC=0
 LAST=0
-T=$(mktemp /tmp/ch-snapshot.XXXXXX) || exit 1
-trap 'rm -f "$T"' EXIT
-trap 'exit 0' HUP INT TERM
+T=$(mktemp "$RUN/poll.XXXXXX") || exit 1
+finish() {
+ trap - HUP INT TERM
+ checkpoint || logger -t client-history 'Final checkpoint failed'
+ rm -f "$T"
+ exit 0
+}
+trap finish HUP INT TERM
+health() {
+ free=$(free_kb "$DIR" 2>/dev/null)
+ sync_time=$(cat "$RUN/synced" 2>/dev/null || echo 0)
+ recovered=0
+ [ ! -f "$RUN/recovery" ] || recovered=1
+ printf '{"storage":"%s","used_kb":%s,"free_kb":%s,"max_mb":%s,"poll":%s,"checkpoint":%s,"grace":%s,"last_sync":%s,"recovered":%s,"collector":"%s","persistence":"%s","imports":"%s"}\n' \
+ "$MODE" "$(size_kb "$DB")" "${free:-0}" "$MAX" "$POLL" "$FLUSH" "$GRACE" "$sync_time" "$recovered" "$STATUS" "$SAVE" "$IMPORT" > "$RUN/health.new" &&
+ mv "$RUN/health.new" "$RUN/health"
+}
+SAVE=pending
+IMPORT=ok
 while :; do
  NOW=$(date +%s)
- if [ "$NOW" -ge "$NEXT" ]; then
-  if [ -f /etc/oui-tertf/client.db ]; then
-  /usr/lib/client-history/import-native || logger -t client-history 'Native import failed'
-  if ucode /usr/lib/client-history/aliases.uc > "$T" 2>/dev/null; then
-   sqlite3 -bail -cmd '.timeout 3000' "$DB" < "$T" >/dev/null || logger -t client-history 'Alias update failed'
-  fi
-  else
-   /usr/lib/client-history/import-logs || logger -t client-history 'Log event import failed'
-  fi
-  NEXT=$((NOW+300))
- fi
- if /usr/lib/client-history/snapshot "$LAST" > "$T" && sqlite3 -bail -cmd '.timeout 3000' "$DB" < "$T" >/dev/null; then
-  LAST=$(date +%s)
-  echo "$LAST" > /tmp/client-history.last
-  sed -n '1s/^-- backend //p' "$T" > /tmp/client-history.backend
+ STATUS=ok
+ if ! space "$RUN" "$(( $(size_kb "$DB")+256 ))"; then
+  STATUS=low-memory
  else
-  logger -t client-history 'Snapshot failed; no offline inference made'
+  if [ "$NOW" -ge "$NEXT" ]; then
+   IMPORT=ok
+   if [ -f /etc/oui-tertf/client.db ]; then
+    "$LIB/import-native" >/dev/null || IMPORT=native-failed
+    if ucode "$LIB/aliases.uc" > "$T" 2>/dev/null; then
+     write_db < "$T" || IMPORT=alias-failed
+    fi
+   else
+    "$LIB/import-logs" >/dev/null || IMPORT=logs-failed
+   fi
+   NEXT=$((NOW+300))
+  fi
+  if ! "$LIB/snapshot" "$LAST" "$GRACE" > "$T" || ! grep -q '^COMMIT;' "$T"; then
+   STATUS=discovery-failed
+  elif ! write_db < "$T"; then
+   STATUS=database-write-failed
+  else
+   LAST=$(date +%s)
+   echo "$LAST" > "$RUN/last"
+   sed -n '1s/^-- backend //p' "$T" > "$RUN/backend"
+   if [ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM sessions s JOIN session_detail x ON s.id=x.sid WHERE s.ended IS NULL AND x.state='unknown';")" != 0 ]; then STATUS=partial; fi
+  fi
  fi
- sleep 15
+ if [ "$MODE" = ram ]; then
+  SAVE=volatile
+ elif ! mounted; then
+  SAVE=unmounted
+ elif ! space "$DIR" "$(size_kb "$DB")"; then
+  SAVE=low-space
+ elif [ "$NOW" -ge "$SYNC" ] || [ -f "$RUN/dirty" ]; then
+  rm -f "$RUN/dirty"
+  if checkpoint; then SAVE=ok; SYNC=$((NOW+FLUSH*60))
+  else SAVE=checkpoint-failed; SYNC=$((NOW+60)); fi
+ fi
+ health
+ if [ "$STATUS:$SAVE:$IMPORT" != "${previous:-}" ]; then
+  previous=$STATUS:$SAVE:$IMPORT
+  logger -t client-history "$previous"
+ fi
+ sleep "$POLL" &
+ wait "$!"
 done

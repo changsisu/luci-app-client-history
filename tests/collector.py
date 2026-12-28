@@ -23,15 +23,16 @@ def record(mac, port, local=0):
     return bytes.fromhex(mac.replace(':','')) + bytes([port,local])+bytes(8)
 fdb.write_bytes(record(eth,1)+record(wifi,2)+record('02:11:11:11:11:11',1,1))
 (root/'leases').write_text("0 "+eth+" 192.168.8.2 Sam's-PC *\n0 02:11:22:33:44:55 192.168.8.5 absent *\n")
-def collect(now,last,gl=None,radio=ap,fail=False,extra=None):
+def collect(now,last,gl=None,radio=ap,fail=False,extra=None,band='',neighbors=''):
     calls={'gl-clients':gl, 'hostapd.wlan0':radio}
     calls.update(extra or {})
     script=(D/'snapshot.uc').read_text().split('\n',1)[1]
     script=script.replace('/sys/class/net/',str(root)+'/').replace('/tmp/dhcp.leases',str(root/'leases')).replace('time()',str(now))
+    script=script.replace("let neighbors = {},", "let neighbors = "+json.dumps(neighbors or {})+",").replace("popen('ip '+family+' neigh show dev '+dev+' 2>/dev/null')","null")
     src=root/'fixture.uc'
     src.write_text("let replies="+json.dumps(calls)+"; let connect=()=>({call:(a,b,c)=>replies[a]});\n"+script)
-    args=[os.environ.get('UCODE','ucode'),str(src),'enumerated',str(last)]
-    if radio is not None: args.append('wlan0')
+    args=[os.environ.get('UCODE','ucode'),str(src),'90',str(last)]
+    if radio is not None: args.append('wlan0:'+band)
     res=subprocess.run(args,capture_output=True,text=True)
     if res.stderr: raise RuntimeError(res.stderr)
     assert res.returncode == int(fail), (res.returncode,res.stdout)
@@ -41,25 +42,34 @@ def collect(now,last,gl=None,radio=ap,fail=False,extra=None):
 def rows(query): return db.execute(query).fetchall()
 assert 'Wi-Fi + Ethernet' in collect(t,0,{'clients':{wifi:{'online':1}}})
 assert rows('select iface,name from devices order by mac')==[('wlan0',''),('Wired / lan1',"Sam's-PC")]
-original=(root/'test.db').read_bytes()
+
 for dt in range(15,300,15):
     collect(t+dt,t+dt-15)
-    assert original==(root/'test.db').read_bytes()
+    assert rows('SELECT count(*) FROM sessions')==[(2,)]
 collect(t+300,t+285)
 assert rows('select last_seen from sessions')==[(t+300,)]*2
 collect(t+315,t+300,radio={},fail=True)
 assert 'GL.iNet' in collect(t+330,t+300,{'clients':{wifi:{'online':True,'iface':'5GHz'}}})
-assert rows('select count(*) from sessions')==[(2,)]
+assert rows('select count(*) from sessions')==[(3,)]
+assert rows('select iface from session_detail where sid=1')==[('wlan0',)]
+collect(t+345,t+330,band='6GHz')
+assert rows("select count(*) from sessions where reason='interface changed'")==[(2,)]
 fdb.write_bytes(b'')
-collect(t+345,t+330,radio=None)
-assert rows('select ended from sessions where mac=?'.replace('?',"'"+eth+"'"))==[(t+330,)]
+collect(t+360,t+345,radio=None)
+assert sorted(rows("select state from session_detail join sessions on id=sid where ended is null"))==[('idle',),('unknown',)]
+collect(t+450,t+360,radio=None)
+assert rows("select ended from sessions where mac='02:AA:BB:CC:DD:22'")==[(t+345,)]
+stale=record(eth,1)[:8]+(9000).to_bytes(4,'little')+bytes(4)
+fdb.write_bytes(stale)
+collect(t+465,t+450,radio=None)
+assert rows("select count(*) from sessions where mac='02:AA:BB:CC:DD:22'")==[(1,)]
+collect(t+480,t+465,radio=None,neighbors={eth:'fe80::1234'})
+assert rows("select ip from session_detail order by sid desc limit 1")==[('fe80::1234',)]
 fdb.write_bytes(record(eth,1))
-assert 'Ethernet' in collect(t+360,t+345,radio=None)
-assert rows('select count(*) from sessions where ended is null')==[(2,)]
-collect(t+600,t+360)
+collect(t+720,t+480)
 assert rows("select count(*) from sessions where reason='observation gap'")==[(2,)]
-assert 'Wi-Fi' in collect(t+615,t+600,radio={},extra={'iwinfo':{'results':[{'mac':wifi,'authorized':True}]}})
+assert 'Wi-Fi' in collect(t+735,t+720,radio={},extra={'iwinfo':{'results':[{'mac':wifi,'authorized':True}]}})
 fdb.write_bytes(b'bad')
-collect(t+630,t+615,fail=True)
+collect(t+750,t+735,fail=True)
 assert rows('pragma integrity_check')==[('ok',)]
-print('PASS: GL fallback, Ethernet, Wi-Fi, leases, no-op polls, checkpoint, disconnect, gap')
+print('PASS: vendor fallback, FDB age, IPv6, roaming, grace, loss of coverage, gaps')

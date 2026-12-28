@@ -14,7 +14,7 @@ if ! grep -q '^-- backend GL' "$T/snapshot.sql"; then
  echo "Historical events detected: $(grep -c 'INSERT OR IGNORE INTO wifi_events' "$T/events.sql" || true)"
 fi
 grep -q '^COMMIT;' "$T/snapshot.sql"
-echo "Reported online: $(grep -c 'INSERT OR IGNORE INTO sessions' "$T/snapshot.sql" || true)"
+echo "Reported online: $(grep -c 'INSERT INTO seen' "$T/snapshot.sql" || true)"
 if command -v sqlite3 >/dev/null; then
  sqlite3 -bail "$T/test.db" < "$D/schema.sql"
  [ ! -f "$T/events.sql" ] || sqlite3 -bail "$T/test.db" < "$T/events.sql"

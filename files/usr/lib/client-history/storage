@@ -1,0 +1,131 @@
+#!/bin/sh
+# Shared by the installer and procd collector. Configuration is read, never sourced.
+umask 077
+LIB=/usr/lib/client-history
+RUN=/tmp/client-history
+INTERNAL=/etc/client-history
+config() { uci -q get "client_history.main.$1" 2>/dev/null || echo "$2"; }
+number() {
+ value=$(config "$1" "$2")
+ case "$value" in ''|0?*|*[!0-9]*|??????*) echo "$2"; return;; esac
+ if [ "$value" -ge "$3" ] && [ "$value" -le "$4" ]; then echo "$value"; else echo "$2"; fi
+}
+POLL=$(number poll 15 5 60)
+GRACE=$(number grace 90 0 3600)
+FLUSH=$(number checkpoint 5 5 60)
+MAX=$(number max_mb 8 1 1024)
+RESERVE=$(number reserve_kb 2048 512 65536)
+MODE=$(config storage internal)
+MOUNT=$(config mount /mnt/sda1)
+DB=$RUN/live.db
+case "$MODE" in
+ internal) DIR=$INTERNAL;;
+ ram) DIR=$RUN;;
+ usb)
+  case "$MOUNT" in /mnt/?*) ;; *) exit 1;; esac
+  case "$MOUNT" in *[!a-zA-Z0-9_./-]*|*..*) exit 1;; esac
+  DIR=$MOUNT/client-history;;
+ *) echo 'Invalid storage mode' >&2; exit 1;;
+esac
+DISK=$DIR/history.db
+mounted() {
+ [ "$MODE" != usb ] || awk -v path="$MOUNT" '$2==path{found=1} END{exit !found}' /proc/mounts
+}
+free_kb() { df -Pk "$1" | awk 'END{print $4+0}'; }
+size_kb() { if [ -f "$1" ]; then echo $(( ($(wc -c < "$1")+1023)/1024 )); else echo 0; fi; }
+space() {
+ available=$(free_kb "$1")
+ [ "${available:-0}" -ge "$((RESERVE+$2))" ]
+}
+valid() {
+ [ -s "$1" ] && [ "$(sqlite3 -readonly -bail -cmd '.timeout 3000' "$1" "PRAGMA integrity_check; SELECT count(*) FROM settings WHERE id=1; SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('sessions','devices','observations','aliases','wifi_events');" 2>/dev/null)" = "$(printf 'ok\n1\n5')" ]
+}
+copy_db() {
+ space "$(dirname "$2")" "$(size_kb "$1")" || return 1
+ rm -f "$2.new" "$2.new-journal"
+ sqlite3 -readonly -bail -cmd '.timeout 3000' "$1" ".backup $2.new" &&
+ valid "$2.new" && mv -f "$2.new" "$2"
+}
+rotate() {
+ copy_db "$DISK" "$DIR/staged.db" || return 1
+ if valid "$DIR/previous.db"; then mv -f "$DIR/previous.db" "$DIR/older.db" || return 1; fi
+ mv -f "$DIR/staged.db" "$DIR/previous.db"
+}
+recover() {
+ # Never overwrite a suspect database. Keep its journal alongside it.
+ for candidate in "$DIR/previous.db" "$DIR/older.db"; do
+  valid "$candidate" || continue
+  copy_db "$candidate" "$DIR/restore.db" || return 1
+  bad="$DIR/damaged-$(date +%s)-$$.db"
+  for suffix in '' -journal -wal -shm; do
+   if [ -e "$DISK$suffix" ]; then mv "$DISK$suffix" "$bad$suffix" || return 1; fi
+  done
+  mv "$DIR/restore.db" "$DISK" || return 1
+  echo recovered > "$RUN/recovery"
+  logger -t client-history 'Recovered a verified backup. Inspect quarantined database.'
+  return 0
+ done
+ return 1
+}
+prepare() {
+ mounted || return 1
+ [ ! -L "$RUN" ] && [ ! -L "$DIR" ] || return 1
+ mkdir -p "$RUN" "$DIR" && chmod 700 "$RUN" "$DIR" || return 1
+ if [ -f "$RUN/origin" ] && [ "$(cat "$RUN/origin")" != "$DIR" ]; then
+  if [ -f "$DB" ]; then mv "$DB" "$RUN/switched-$(date +%s)-$$.db" || return 1; fi
+  rm -f "$RUN/synced" "$RUN/health" "$RUN/recovery"
+ fi
+ if [ "$MODE" = ram ]; then
+  [ ! -e "$DB" ] || valid "$DB" || return 1
+  sqlite3 -bail "$DB" < "$LIB/schema.sql" || return 1
+ else
+  if [ -e "$DISK" ]; then
+   # A writable read lets SQLite roll back a hot journal before validation.
+   sqlite3 -bail -cmd '.timeout 3000' "$DISK" 'SELECT count(*) FROM sqlite_master;' >/dev/null 2>&1 || :
+   valid "$DISK" || recover || return 1
+   [ "$(size_kb "$DISK")" -le "$((MAX*1024))" ] || return 1
+   if [ "$1" = upgrade ] || ! valid "$DIR/previous.db"; then rotate || return 1; fi
+  elif [ -f "$DIR/previous.db" ] || [ -f "$DIR/older.db" ]; then
+   recover || return 1
+  fi
+  space "$DIR" 128 || return 1
+  sqlite3 -bail "$DISK" < "$LIB/schema.sql" && valid "$DISK" || return 1
+  if [ "$1" = upgrade ]; then return 0; fi
+  if [ "$(cat "$RUN/origin" 2>/dev/null)" != "$DIR" ] || ! valid "$DB"; then
+   copy_db "$DISK" "$DB" || return 1
+  fi
+ fi
+ sqlite3 -bail "$DB" < "$LIB/schema.sql" || return 1
+ echo "$DIR" > "$RUN/origin"
+ echo "$POLL" > "$RUN/poll"
+ PAGE=$(sqlite3 "$DB" 'PRAGMA page_size;') || return 1
+ LIMIT=$((MAX*1048576/PAGE))
+ export DB LIMIT
+}
+write_db() {
+ sqlite3 -bail -cmd '.timeout 3000' -cmd "PRAGMA max_page_count=$LIMIT;" "$DB" "$@" >/dev/null
+}
+checkpoint() {
+ [ "$MODE" != ram ] || return 0
+ mounted && [ -s "$DISK" ] || return 1
+ space "$DIR" "$(size_kb "$DB")" || return 1
+ valid "$DB" || return 1
+ # One read snapshot of RAM. Apply changed rows only. Close old sessions
+ # before inserting replacements to respect the unique open-session index.
+ {
+  echo "PRAGMA max_page_count=$LIMIT; ATTACH DATABASE '$DB' AS live; BEGIN IMMEDIATE;"
+  for pair in sessions:id devices:mac settings:id aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid; do
+   table=${pair%:*}; key=${pair#*:}
+   echo "DELETE FROM main.$table WHERE ($key) NOT IN (SELECT $key FROM live.$table);"
+   if [ "$table" = sessions ]; then
+    echo "UPDATE main.sessions SET ended=last_seen WHERE ended IS NULL AND id IN (SELECT id FROM live.sessions WHERE ended IS NOT NULL);"
+   fi
+   echo "INSERT OR REPLACE INTO main.$table SELECT * FROM live.$table EXCEPT SELECT * FROM main.$table;"
+  done
+  echo 'COMMIT;'
+ } | sqlite3 -bail -cmd '.timeout 3000' "$DISK" >/dev/null || return 1
+ date +%s > "$RUN/synced"
+ if [ ! -f "$DIR/previous.db" ] || [ -n "$(find "$DIR" -name previous.db -mtime +0 -print)" ]; then
+  rotate || return 1
+ fi
+}

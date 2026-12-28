@@ -3,18 +3,11 @@
 [ -n "$IPKG_INSTROOT" ] && exit 0
 set -e
 umask 077
-D=/etc/client-history
+
 command -v sqlite3 >/dev/null || { echo 'sqlite3 CLI required'; exit 1; }
 /etc/init.d/client-history stop || true
-if [ -f "$D/history.db" ]; then
- B="$D/pre-0.5.0-$(date +%s).db"
- sqlite3 -bail -cmd '.timeout 3000' "$D/history.db" ".backup $B"
- [ "$(sqlite3 -readonly "$B" 'PRAGMA integrity_check;')" = ok ]
-fi
-mkdir -p "$D"
-chmod 700 "$D"
-sqlite3 -bail -cmd '.timeout 3000' "$D/history.db" < /usr/lib/client-history/schema.sql
-[ "$(sqlite3 -readonly "$D/history.db" 'PRAGMA integrity_check;')" = ok ]
+. /usr/lib/client-history/storage
+prepare upgrade || { echo "Check storage, database integrity and configured limit"; exit 1; }
 /etc/init.d/client-history enable
 /etc/init.d/client-history start
 /usr/lib/client-history/gl-menu install || echo "GL menu registration skipped. Check SDK4 files or use LuCI if installed." >&2
