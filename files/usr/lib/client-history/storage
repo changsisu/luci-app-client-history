@@ -114,7 +114,7 @@ checkpoint() {
  # before inserting replacements to respect the unique open-session index.
  {
   echo "PRAGMA max_page_count=$LIMIT; ATTACH DATABASE '$DB' AS live; BEGIN IMMEDIATE;"
-  for pair in sessions:id devices:mac settings:id aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid; do
+  for pair in sessions:id devices:mac settings:id aliases:mac local_aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid; do
    table=${pair%:*}; key=${pair#*:}
    echo "DELETE FROM main.$table WHERE ($key) NOT IN (SELECT $key FROM live.$table);"
    if [ "$table" = sessions ]; then

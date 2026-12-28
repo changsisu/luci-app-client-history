@@ -3,23 +3,46 @@ RUN=/tmp/client-history
 DB=$RUN/live.db
 fail(){ printf '{"rows":[],"error":"%s"}\n' "$1"; exit 0; }
 case "$1" in
- list) echo '{"history":{"start":0,"end":0},"devices":{},"observations":{"start":0,"end":0},"settings":{},"set_settings":{"retention":0}}';;
+ list) echo '{"history":{"start":0,"end":0},"devices":{},"observations":{"start":0,"end":0},"settings":{},"set_alias":{"mac":"","alias_hex":""},"device_history":{"mac":"","before":0},"set_settings":{"retention":0}}';;
  call)
   [ -f "$DB" ] || fail 'Database not initialized'
   NOW=$(date +%s)
   INPUT=$(cat)
   case "$2" in
+   set_alias|device_history)
+    M=$(printf '%s' "$INPUT" | jsonfilter -e '@.mac' 2>/dev/null | tr 'a-f' 'A-F')
+    case "$M" in *[!A-F0-9:]*) fail 'Invalid MAC';; esac
+    printf '%s' "$M" | grep -Eq '^([A-F0-9]{2}:){5}[A-F0-9]{2}$' || fail 'Invalid MAC';;
+  esac
+  case "$2" in
+   set_alias)
+    X=$(printf '%s' "$INPUT" | jsonfilter -e '@.alias_hex' 2>/dev/null) || fail 'Missing alias'
+    case "$X" in *[!A-Fa-f0-9]*) fail 'Invalid alias';; esac
+    [ "${#X}" -le 512 ] && [ "$(( ${#X} % 2 ))" = 0 ] || fail 'Invalid alias length'
+    # Reject malformed UTF-8 before it can reach SQLite JSON output.
+    printf '%s\n' "$X" | LC_ALL=C grep -Eiq '^([2-6][0-9a-f]|7[0-9a-e]|(c[2-f]|d[0-9a-f])[89ab][0-9a-f]|(e0[ab]|e[1-9a-cef][89ab]|ed[89])[0-9a-f][89ab][0-9a-f]|(f0[9ab]|f[1-3][89ab]|f48)[0-9a-f]([89ab][0-9a-f]){2})*$' || fail 'Invalid alias encoding'
+    [ "$(sqlite3 -readonly -bail "$DB" "SELECT EXISTS(SELECT 1 FROM devices WHERE mac='$M') AND length(CAST(X'$X' AS TEXT))<=64 AND instr(X'$X',X'00')=0 AND CAST(X'$X' AS TEXT) NOT GLOB '*['||char(1)||'-'||char(31)||char(127)||']*';")" = 1 ] || fail 'Unknown device or invalid alias'
+    if [ -z "$X" ]; then SQL="DELETE FROM local_aliases WHERE mac='$M';"
+    else SQL="INSERT OR REPLACE INTO local_aliases VALUES('$M',CAST(X'$X' AS TEXT));"; fi
+    sqlite3 -bail -cmd '.timeout 3000' "$DB" "$SQL" || fail 'Alias write failed'
+    touch "$RUN/dirty"
+    echo '{"ok":true}'; exit 0;;
+   device_history)
+    B=$(printf '%s' "$INPUT" | jsonfilter -e '@.before' 2>/dev/null)
+    case "$B" in ''|*[!0-9]*) fail 'Invalid cursor';; esac
+    [ "${#B}" -le 16 ] || fail 'Invalid cursor'
+    SQL="SELECT s.id,s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.mac='$M' AND ($B=0 OR s.id<$B) ORDER BY s.id DESC LIMIT 201;";;
    history|observations)
     A=$(printf '%s' "$INPUT" | jsonfilter -e '@.start' 2>/dev/null); B=$(printf '%s' "$INPUT" | jsonfilter -e '@.end' 2>/dev/null)
     if [ -z "$A" ] && [ -z "$B" ]; then A=$((NOW-366*86400)); B=$((NOW+86400)); fi
     case "$A:$B" in *[!0-9:]*|:*|*:) fail 'Invalid date range';; esac
     [ "${#A}" -le 10 ] && [ "${#B}" -le 10 ] && [ "$A" -lt "$B" ] && [ "$((B-A))" -le 73440000 ] || fail 'Invalid date range'
     if [ "$2" = history ]; then
-     SQL="SELECT s.mac,coalesce(nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac WHERE s.start<$B AND s.last_seen>=$A ORDER BY s.start DESC LIMIT 20001;"
+     SQL="SELECT s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.start<$B AND s.last_seen>=$A ORDER BY s.start DESC LIMIT 20001;"
     else
-     SQL="SELECT o.mac,coalesce(nullif(a.alias,''),o.name) name,o.ip,o.iface,o.seen,o.rx,o.tx,'GL.iNet timestamp' source FROM observations o LEFT JOIN aliases a ON a.mac=o.mac WHERE o.seen>=$A AND o.seen<$B UNION ALL SELECT e.mac,coalesce(nullif(a.alias,''),d.name),d.ip,e.iface,e.seen,NULL,NULL,'hostapd '||e.event FROM wifi_events e LEFT JOIN devices d ON d.mac=e.mac LEFT JOIN aliases a ON a.mac=e.mac WHERE e.seen>=$A AND e.seen<$B ORDER BY seen DESC LIMIT 20001;"
+     SQL="SELECT o.mac,coalesce(l.alias,nullif(a.alias,''),o.name) name,o.ip,o.iface,o.seen,o.rx,o.tx,'GL.iNet timestamp' source FROM observations o LEFT JOIN aliases a ON a.mac=o.mac LEFT JOIN local_aliases l ON l.mac=o.mac WHERE o.seen>=$A AND o.seen<$B UNION ALL SELECT e.mac,coalesce(l.alias,nullif(a.alias,''),d.name),d.ip,e.iface,e.seen,NULL,NULL,'hostapd '||e.event FROM wifi_events e LEFT JOIN devices d ON d.mac=e.mac LEFT JOIN aliases a ON a.mac=e.mac LEFT JOIN local_aliases l ON l.mac=e.mac WHERE e.seen>=$A AND e.seen<$B ORDER BY seen DESC LIMIT 20001;"
     fi;;
-   devices) SQL="SELECT d.mac,coalesce(nullif(a.alias,''),d.name) name,d.ip,d.iface,d.native_time,d.known_since,coalesce(x.state,'offline') state,CASE WHEN x.state='online' THEN 1 ELSE 0 END online,(SELECT min(start) FROM sessions s WHERE s.mac=d.mac) first_observed,(SELECT max(last_seen) FROM sessions s WHERE s.mac=d.mac) last_observed FROM devices d LEFT JOIN sessions active ON active.mac=d.mac AND active.ended IS NULL LEFT JOIN session_detail x ON x.sid=active.id LEFT JOIN aliases a ON a.mac=d.mac ORDER BY name,d.mac;";;
+   devices) SQL="SELECT d.mac,d.name hostname,a.alias vendor_alias,l.alias local_alias,coalesce(l.alias,nullif(a.alias,''),d.name) name,d.ip,d.iface,d.native_time,d.known_since,coalesce(x.state,'offline') state,CASE WHEN x.state='online' THEN 1 ELSE 0 END online,(SELECT min(start) FROM sessions s WHERE s.mac=d.mac) first_observed,(SELECT max(last_seen) FROM sessions s WHERE s.mac=d.mac) last_observed FROM devices d LEFT JOIN sessions active ON active.mac=d.mac AND active.ended IS NULL LEFT JOIN session_detail x ON x.sid=active.id LEFT JOIN aliases a ON a.mac=d.mac LEFT JOIN local_aliases l ON l.mac=d.mac ORDER BY name,d.mac;";;
    settings) P=$(cat "$RUN/poll" 2>/dev/null); case "$P" in ''|*[!0-9]*) P=15;; esac; SQL="SELECT $P AS interval,retention FROM settings WHERE id=1;";;
    set_settings)
     R=$(printf '%s' "$INPUT" | jsonfilter -e '@.retention' 2>/dev/null)

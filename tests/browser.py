@@ -1,0 +1,80 @@
+"""Smoke test both compiled interfaces with simulated platform RPCs."""
+import os, shutil, sys
+from pathlib import Path
+root=Path(sys.argv[1])
+vue=sys.argv[2]
+chrome=os.getenv("CHROME_BIN") or shutil.which('google-chrome') or shutil.which('chromium')
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=chrome,args=['--no-sandbox','--disable-dev-shm-usage'])
+ for platform in ['GL','LuCI']:
+  page=b.new_page(viewport={'width':1080,'height':1070})
+  errors=[]
+  page.on('pageerror',lambda error:errors.append(str(error)))
+  page.set_default_timeout(8000)
+  page.set_content('<style>body{font:14px Arial;color:#414c59;background:#f3f6f9;--gl-primary-color:#087f85}</style><div id="app"></div>')
+  page.evaluate("""()=>{
+  window.module={exports:{}};
+  const now=1798434000;
+  const devs=['Office laptop','Studio tablet','Living room TV','Printer','Kitchen speaker','Test phone'].map((name,i)=>({name,hostname:name,mac:'02:00:11:33:44:5'+i,iface:['Wired / lan1','wlan0 / 5GHz','wlan1 / 2.4GHz','Wired / lan2','wlan0 / 5GHz','wlan2 / 6GHz'][i],ip:'192.168.8.'+(20+i),online:i<4?1:0,state:i<4?'online':'offline',first_observed:now-1000000,last_observed:now-5}));
+  const sessions=[];
+  for(let i=0;i<70;i++){let start=now-8000-i*7400; sessions.push({...devs[(i*7)%6],id:80-i,start,last_seen:start+(i%5+1)*1200,ended:start+6000,reason:'Disconnected'});}
+  window.mock=async (f,a)=>{
+    if(window.fail)throw Error('expired');
+    if(f==='set_alias'){const d=devs.find(d=>d.mac===a.mac);d.local_alias=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));d.name=d.local_alias||d.hostname;return {ok:true};}
+    if(f==='device_history') return {rows:sessions.filter(r=>r.mac===a.mac)};
+    if(f==='history')return {rows:sessions.filter(r=>r.last_seen>=a.start&&r.start<a.end)};
+    return {devices:{now,timezone:'Asia/Singapore',health:{collector:'ok',imports:'ok',storage:'internal',persistence:'ok',poll:15,used_kb:432,max_mb:8,free_kb:54135,checkpoint:5,grace:90},last_poll:now-5,backend:'GL.iNet + Ethernet',rows:devs},observations:{rows:[]},settings:{rows:[{retention:365}]},set_settings:{ok:true}}[f]};
+  window.$rpcRequest=async(k,[s,n,f,a])=>{if(s!=='sid'||n!=='clienthistory')throw Error();return mock(f,a)};
+  }""")
+  if platform=='GL':
+   page.add_script_tag(path=vue)
+   page.add_script_tag(path=root/"usr/lib/client-history/gl-view.js")
+   page.evaluate('()=>{window.vm=new Vue(module.exports).$mount("#app")}')
+  else:
+   js=(root/'www/luci-static/resources/view/client-history/history.js').read_text()
+   page.evaluate("""js=>{const view={extend:o=>o},rpc={declare:({method,params})=>(...args)=>mock(method,Object.fromEntries(params.map((k,i)=>[k,args[i]])))};
+    let v=new Function('view','rpc',js)(view,rpc);document.body.append(v.render())}""",js)
+  def click(name):page.get_by_role('button',name=name,exact=True).first.click()
+  page.locator('.tile').first.wait_for()
+  assert page.locator('.tile').count()==168
+  if os.getenv('PREVIEW'): page.screenshot(path=platform+'-dashboard.png')
+  page.locator('.tile').first.click()
+  assert page.get_by_role('button',name='Mon 00:00 ×').count()==1
+  click('Mon 00:00 ×')
+  page.get_by_label('Calendar month').fill('2026-11')
+  assert page.get_by_label('Start date').input_value()=='2026-11-01'
+  click('7 days')
+  click('More filters')
+  page.get_by_label('MAC contains').fill('02:00:11:33:44:50')
+  page.get_by_label('Connection').select_option('Ethernet')
+  click('Devices')
+  assert page.locator('tbody tr').count()==1
+  click('Office laptop')
+  page.get_by_label('Local alias',exact=True).fill("Jo's 手机")
+  click('Save alias')
+  page.get_by_text('Alias saved.',exact=True).wait_for()
+  assert page.get_by_role('heading',name="Jo's 手机").count()==1
+  click('Clear alias')
+  page.get_by_text('Local alias cleared.',exact=True).wait_for()
+  click('‹ Back to Devices')
+  click('Reset')
+  click('Sessions')
+  with page.expect_download() as d:click('Export CSV')
+  print(platform,d.value.suggested_filename)
+  click('Settings')
+  page.locator('select').select_option('730')
+  click('Apply')
+  page.get_by_text('Retention saved.').wait_for()
+  page.set_viewport_size({'width':370,'height':760})
+  page.evaluate("()=>document.body.style.background='#171f29'")
+  click('Overview')
+  if os.getenv('PREVIEW'): page.screenshot(path=platform+'-mobile.png')
+  assert page.evaluate('document.documentElement.scrollWidth')<=370
+  page.evaluate('()=>window.fail=true')
+  click('Refresh')
+  page.get_by_text('Unable to load',exact=False).wait_for()
+  assert not page.locator('tbody').count()
+  assert not errors,errors
+  page.close()
+ b.close()

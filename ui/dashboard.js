@@ -1,0 +1,366 @@
+function mountHistory(root,request) {
+  const weekdays=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const ramp=['rgba(131,155,164,.13)','#b6e5db','#79cebe','#39b3a4','#128a80','#095954'];
+  const pad=n=>String(n).padStart(2,'0');
+  const span=s=>Math.floor(s/3600)+'h '+pad(Math.floor(s/60)%60)+'m';
+  const nominal=x=>x||'—';
+  const blank=()=>({q:'',ip:'',mac:'',link:'',state:''});
+  const rows=r=>Array.isArray(r.rows)?r.rows:[];
+  let clock,cal,info={},db=new Map(),sessions=[],events=[],retention=0,health={};
+  let from,to,today,selection=null,page=0,tab='Overview',detail=null,aliasDraft='',past=[],cursor=[0];
+  let filters=blank(),expanded=false,loading=false,stale=false,disposed=false,notice='',seq=0;
+  let rangeKey='',detailSeq=0,editing=false;
+  function e(tag,cls,...kids) {
+    const n=document.createElement(tag);
+    if(cls)n.className=cls;
+    for(const child of kids.flat()) if(child!=null && child!==false)n.append(child);
+    return n;
+  }
+  function btn(text,fn,cls='',title='') {
+    const b=e('button',cls,text); b.type='button';b.onclick=fn;
+    if(title){b.title=title;b.setAttribute('aria-label',title);}
+    return b;
+  }
+  const muted=(...x)=>e('div','muted',...x);
+  const row=(...x)=>e('div','row',...x);
+  const between=(...x)=>e('div','between',...x);
+  const panel=(...x)=>e('div','panel',...x);
+  const title=s=>e('h3','',s);
+  const label=(s,input)=>e('label','control',s,input);
+  function input(type,value,fn,placeholder='') {
+    const n=e('input');n.type=type;n.value=value;n.placeholder=placeholder;
+    n[type==='date'?'onchange':'oninput']=()=>fn(n.value);
+    return n;
+  }
+  function select(values,value,fn) {
+    const n=e('select');
+    values.forEach(v=>n.add(new Option(Array.isArray(v)?v[1]:v,Array.isArray(v)?v[0]:v)));
+    n.value=String(value);n.onchange=()=>fn(n.value);
+    return n;
+  }
+  const header=e('div'),nav=e('div','tabs'),tools=e('div'),alert=e('div'),body=e('div');
+  root.classList.add('ch7');
+  root.replaceChildren(e('style','',historyCSS),header,nav,tools,alert,body);
+  alert.setAttribute('role','status');
+  function theme(){
+    let p=root.parentElement;
+    while(p){
+      const rgb=getComputedStyle(p).backgroundColor.match(/[\d.]+/g);
+      if(rgb && (rgb.length<4 || +rgb[3]>.85)){
+        root.classList.toggle('dark',(+rgb[0]+2*rgb[1]+Number(rgb[2]))<490);return;
+      }
+      p=p.parentElement;
+    }
+    root.classList.toggle('dark',window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  const current=mac=>db.get(mac)||{mac,state:'unknown'};
+  const name=r=>current(r.mac).name||r.name||r.mac;
+  const stat=(k,v,d)=>e('div','stat',muted(k),e('strong','',String(v)),muted(d));
+  const stamp=t=>t?clock.stamp(t):'—';
+  function message(text){alert.replaceChildren(...(text?[e('div','notice',text)]:[]));}
+  function switchTab(t){
+    detail=null;detailSeq++;tab=t;selection=null;page=0;notice='';editing=false;
+    controls();draw();
+  }
+  function controls() {
+    nav.replaceChildren(...['Overview','Sessions','Devices','Imports','Settings'].map(t=>
+      btn(t,()=>switchTab(t),!detail&&tab===t?'chosen':'')));
+    tools.replaceChildren();
+    if(detail||tab==='Settings')return;
+    const update=k=>v=>{filters[k]=v;page=0;selection=null;draw();};
+    const toolbar=e('div','row filters',
+      label('Search',input('search',filters.q,update('q'),'Name, MAC, IP or interface')),
+      label('Connection',select([['','All connections'],'Ethernet','Wi-Fi','2.4 GHz','5 GHz','6 GHz','Other Wi-Fi','Unknown'],filters.link,update('link'))),
+      label('Current status',select([['','All states'],'online','idle','offline','unknown'],filters.state,update('state'))),
+      btn(expanded?'Fewer filters':'More filters',()=>{expanded=!expanded;controls();},expanded?'chosen':''),
+      btn('Reset',()=>{filters=blank();selection=null;page=0;expanded=false;setRange(shift(today,-6),today);}));
+    tools.append(toolbar);
+    if(expanded)tools.append(e('div','row filters gap',
+      label('MAC contains',input('text',filters.mac,update('mac'),'AA:BB:CC')),
+      label('IP contains',input('text',filters.ip,update('ip'),'192.168.8.'))));
+    if(tab==='Devices') {tools.append(muted('All known devices · Filters use the latest recorded connection.'));return;}
+    const presets=e('div','actions');
+    for(const n of [1,7,30]){
+      const first=shift(today,1-n);
+      presets.append(btn(n===1?'Today':n+' days',()=>setRange(first,today),from===first&&to===today?'chosen':''));
+    }
+    const month=input('month',from.slice(0,7),()=>{});
+    month.setAttribute('aria-label','Calendar month');
+    month.max=today.slice(0,7);month.min='2024-01';
+    month.onchange=()=>{
+      if(!month.value)return;
+      const a=month.value+'-01',b=shift(shift(a,32).slice(0,7)+'-01',-1);
+      setRange(a,b>today?today:b);
+    };
+    const start=input('date',from,v=>setRange(v,v&&(v>to||shift(v,30)<to)?v:to)),
+      end=input('date',to,v=>setRange(v&&(v<from||v>shift(from,30))?v:from,v));
+    start.max=end.max=today;start.min=end.min='2024-01-01';
+    const dates=row(month,start,'–',end);
+    start.setAttribute('aria-label','Start date');end.setAttribute('aria-label','End date');
+    tools.append(e('div','gap',between(presets,dates)));
+    if(tab==='Sessions')tools.append(muted('Select up to 31 days. Session times use the router timezone.'));
+  }
+  function setRange(a,b) {
+    if(!a||!b||a<'2024-01-01'||b>today||a>b||b>shift(a,30)){
+      controls();message('Choose 1–31 days ending no later than today.');return;
+    }
+    from=a;to=b;selection=null;page=0;notice='';controls();draw();refresh();
+  }
+  function table(head,items,make,limit=40) {
+    if(!items.length)return e('div','empty','No matching records.');
+    const start=Math.min(page,Math.floor((items.length-1)/limit))*limit;
+    const tr=(values,tag)=>e('tr','',values.map(v=>e(tag,'',v==null||v===''?'—':v)));
+    const box=e('div','wrap',e('table','',e('thead','',tr(head,'th')),
+      e('tbody','',items.slice(start,start+limit).map(r=>tr(make(r),'td')))));
+    const result=e('div','',box);
+    if(items.length>limit) {
+      const prev=btn('Previous',()=>{page--;draw();}),next=btn('Next',()=>{page++;draw();});
+      prev.disabled=start===0;next.disabled=start+limit>=items.length;
+      result.append(between(muted((start+1)+'–'+Math.min(start+limit,items.length)+' of '+items.length),row(prev,next)));
+    }
+    return result;
+  }
+  function exportRows(data,kind) {
+    const fields=['name','mac','ip','iface','state','start','last_seen','ended','reason','seen','source','rx','tx','first_observed','last_observed'];
+    const lines=data.map(r=>fields.map(k=>csvCell(k==='name'?name(r):r[k])).join(','));
+    const a=e('a');a.href=URL.createObjectURL(new Blob([[fields.join(',')].concat(lines).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    a.download='client-history-'+kind+'-'+from+'-'+to+'.csv';document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+  }
+  function deviceLink(r){
+    return e('div','',db.has(r.mac)?btn(name(r),()=>openDevice(r.mac),'link'):name(r),name(r)!==r.mac?muted(r.mac):null);
+  }
+  function sessionTable(items,full=false) {
+    return table(full?['Started','Last seen','Interface','IP','Duration','Outcome']:
+      ['Device','Interface','IP','Started','Last seen','Duration','Outcome'],items,r=>{
+      const end=r.ended==null?(stale?'unknown':r.state||'online'):r.reason;
+      const times=[stamp(r.start),stamp(r.last_seen)],net=[r.iface,r.ip];
+      return [...(full?[...times,...net]:[deviceLink(r),...net,...times]),span(Math.max(0,r.last_seen-r.start)),end];
+    });
+  }
+  function heatmap(stats){
+    const grid=e('div','grid',e('span'));
+    const peak=Math.max(...stats.grid);
+    const tone=n=>ramp[n?Math.ceil(5*n/peak):0];
+    const hint=muted('Select an hour to inspect matching sessions.');
+    for(let i=0;i<24;i++)grid.append(e('span','',pad(i)));
+    stats.grid.forEach((n,k)=>{
+      if(k%24===0)grid.append(e('span','',weekdays[Math.floor(k/24)]));
+      const text=weekdays[Math.floor(k/24)]+' '+pad(k%24)+':00 · '+n+' device'+(n===1?'':'s');
+      const cell=btn('',()=>{selection=selection===k?null:k;page=0;draw();},'tile'+(selection===k?' active':''),text);
+      cell.style.background=tone(n);
+      cell.onmouseenter=cell.onfocus=()=>{hint.textContent=text;};
+      grid.append(cell);
+    });
+    const key=e('div','actions',muted('0'),ramp.map(color=>{const n=e('span','swatch');n.style.background=color;return n;}),muted(String(peak)));
+    return panel(between(title('Activity by hour'),key),muted('Distinct devices per weekday and hour · '+clock.zone),
+      e('div','wrap',grid),hint);
+  }
+  function calendarPanel(stats){
+    const cells=e('div','calendar',weekdays.map(d=>muted(d)));
+    const peak=Math.max(1,...[...stats.dates.values()].map(s=>s.size));
+    for(let i=0;i<cal.days[0].weekday;i++)cells.append(e('span'));
+    for(const {day} of cal.days){
+      const n=stats.dates.get(day).size;
+      const b=btn(e('div','',day.slice(5).replace('-','/'),e('b','',String(n))),()=>{
+        selection=selection===day?null:day;page=0;draw();
+      },selection===day?'primary':n?'chosen':'',day+' · '+n+' devices');
+      if(n && selection!==day){
+        const level=Math.ceil(5*n/peak);
+        b.style.background=ramp[level];
+        b.style.color=level>3?'white':'#103538';
+      }
+      cells.append(b);
+    }
+    return panel(title('Daily activity'),muted('Unique devices · month/day'),cells);
+  }
+  function rankings(stats){
+    const items=[...stats.clients.values()].sort((a,b)=>b.seconds-a.seconds).slice(0,5);
+    const box=panel(title('Most active devices'),muted('Observed time in range'));
+    if(!items.length)box.append(e('div','empty','No sessions in this range.'));
+    for(const r of items) {
+      const fill=e('div','fill');fill.style.width=(100*r.seconds/Math.max(1,items[0].seconds))+'%';
+      box.append(e('div','rank',between(btn(name(r),()=>openDevice(r.mac),'link'),muted(span(r.seconds))),e('div','rail',fill)));
+    }
+    return box;
+  }
+  function draw(){
+    if(disposed)return;
+    theme();
+    const h=health;
+    header.replaceChildren(between(e('div','',e('h2','','Client History'),
+      muted([info.backend||'Detecting',clock?clock.zone:'',info.last_poll?'Last poll '+stamp(info.last_poll):'Awaiting poll'].filter(Boolean).join(' · '))),
+      row(e('span',stale?'tag':'live',e('i','dot'),stale?'Stale':'Live'),btn(loading?'Refreshing…':'Refresh',refresh))));
+    if(!cal)return;
+    const warning=h.storage && (h.collector!=='ok'||h.imports!=='ok'||h.recovered||!['ok','volatile'].includes(h.persistence));
+    message(notice || (warning?['Collector '+h.collector,'Imports '+h.imports,'Storage '+h.persistence,h.recovered?'Backup restored':''].filter(Boolean).join(' · '):
+      (sessions.length>=20001||events.length>=20001?'Query limit reached. Narrow the date range for complete results.':'')));
+    body.replaceChildren();
+    if(detail){drawDevice();return;}
+    if(tab==='Settings'){drawSettings();return;}
+    const ok=r=>matches(r,current(r.mac),filters);
+    const devices=[...db.values()].filter(ok);
+    if(tab==='Devices'){
+      body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(devices,'devices'))),
+        table(['Device','Current state','IP address','Interface','First recorded','Last seen'],devices,
+          r=>[deviceLink(r),e('span',r.state==='online'?'live':'',r.state),r.ip,r.iface,stamp(r.first_observed),stamp(r.last_observed)])));
+      return;
+    }
+    if(rangeKey!==from+to){body.append(e('div','empty','Loading activity…'));return;}
+    if(tab==='Imports'){
+      const found=events.filter(ok);
+      body.append(panel(between(title('Imported observations · '+found.length),btn('Export CSV',()=>exportRows(found,'imports'))),
+        muted('Point observations are excluded from session totals. Native RX and TX are cumulative bytes.'),
+        table(['Device','Time','Source','IP','Interface','RX','TX'],found,r=>[deviceLink(r),stamp(r.seen),r.source,r.ip,r.iface,r.rx,r.tx])));
+      return;
+    }
+    const found=sessions.filter(ok);
+    const stats=analyze(found,cal,selection);
+    if(tab==='Overview'){
+      const active=devices.filter(r=>r.state==='online').length;
+      body.append(e('div','metrics',
+        stat('Online now',stale?'—':active,devices.length+' known devices'),
+        stat('Unique devices',stats.clients.size,'Selected dates'),
+        stat('Sessions',found.length,'Overlapping the range'),
+        stat('Device hours',(stats.seconds/3600).toFixed(1),'Sum of observed time')),
+        heatmap(stats),e('div','split',calendarPanel(stats),rankings(stats)));
+    }
+    const list=stats.selected;
+    const picked=typeof selection==='number'?weekdays[Math.floor(selection/24)]+' '+pad(selection%24)+':00':selection;
+    const box=panel(between(row(title('Sessions · '+list.length),picked?btn(picked+' ×',()=>{selection=null;page=0;draw();},'chosen'):null),
+      btn('Export CSV',()=>exportRows(list,'sessions'),'primary')));
+    box.append(muted('Full session times · Wired activity is estimated from LAN traffic.'),sessionTable(list));
+    if(tab==='Overview' && selection!==null){
+      const split=body.querySelector('.split');
+      if(typeof selection==='number')body.insertBefore(box,split);
+      else body.append(box);
+      box.scrollIntoView({block:'nearest'});
+    } else body.append(box);
+  }
+  async function call(method,args={}) {
+    const data=await request(method,args);
+    if(!data||typeof data!=='object'||data.error)throw Error('Request failed');
+    return data;
+  }
+  async function openDevice(mac,before=0,back=false) {
+    const id=++detailSeq;
+    if(detail!==mac){aliasDraft=current(mac).local_alias||'';cursor=[0];}
+    detail=mac;editing=false;page=0;past=[];notice='';controls();draw();
+    try {
+      const response=await call('device_history',{mac,before});
+      if(id!==detailSeq||disposed)return;
+      if(back)cursor.pop();else if(before && cursor[cursor.length-1]!==before)cursor.push(before);
+      past=rows(response);draw();
+    } catch(_){if(id===detailSeq)message('Could not load device history. Refresh to retry.');}
+  }
+  async function saveName(value) {
+    const mac=detail;
+    try {
+      const args={mac,alias_hex:hexName(value)};
+      const reply=await call('set_alias',args);
+      if(!reply.ok)throw Error();
+      if(detail!==mac)return;
+      aliasDraft=value.trim();editing=false;
+      if(await refresh()) message(aliasDraft?'Alias saved.':'Local alias cleared.');
+    } catch(_){message('Could not update alias. Use up to 64 printable characters and check write access.');}
+  }
+  function drawDevice() {
+    const d=current(detail);
+    const fields=items=>e('div','fields',items.map(([k,v])=>e('div','',muted(k),nominal(v))));
+    const text=input('text',aliasDraft,v=>{aliasDraft=v;editing=true;},'Friendly name');
+    text.onfocus=()=>{editing=true;};
+    text.onblur=()=>{editing=aliasDraft!==(d.local_alias||'');};
+    text.onkeydown=ev=>{if(ev.key==='Enter')saveName(text.value);};
+    const list=past.slice(0,200);
+    const back=btn('Newer',()=>openDevice(detail,cursor[cursor.length-2],true));
+    const next=btn('Older',()=>openDevice(detail,list[list.length-1].id));
+    back.disabled=cursor.length===1;next.disabled=past.length<=200;
+    const range=sessions.filter(r=>r.mac===detail);
+    const stats=analyze(range,cal,null);
+    const detailPanel=panel(between(title(name(d)),e('span','tag',d.state)),
+      fields([['MAC address',d.mac],['Hostname',d.hostname],['GL.iNet name',d.vendor_alias],['Latest IP',d.ip],
+        ['Interface',d.iface],['First recorded',stamp(d.first_observed)],['Last seen',stamp(d.last_observed)],['Native timestamp',stamp(d.native_time)]]),
+      e('div','row filters',label('Local alias',text),btn('Save alias',()=>saveName(text.value),'primary'),btn('Clear alias',()=>saveName(''))),
+      muted('Local names take precedence over imported names. Clearing restores the original name.'));
+    const day=typeof selection==='string'?selection:to;
+    const a=clock.start(day),b=clock.start(shift(day,1));
+    const track=e('div','rail track');
+    for(const r of range.filter(r=>r.start<b&&r.last_seen>=a)){
+      const segment=e('span','fill');
+      segment.style.left=(100*(Math.max(a,r.start)-a)/(b-a))+'%';
+      segment.style.width=Math.max(.4,100*(Math.min(b,r.last_seen)-Math.max(a,r.start))/(b-a))+'%';
+      segment.title=stamp(r.start)+' – '+stamp(r.last_seen);track.append(segment);
+    }
+    body.append(btn('‹ Back to '+tab,()=>switchTab(tab),'link'),detailPanel,
+      panel(between(title('Activity · '+from+' – '+to),muted(range.length+' sessions · '+span(stats.seconds))),
+        e('div','gap',track),between(muted(day+' · 00:00'),muted('24:00'))),
+      panel(between(title('All retained sessions'),row(back,next)),muted('Newest first · Batch '+cursor.length),sessionTable(list,true)));
+  }
+  function drawSettings(){
+    const h=health;
+    const days=select([30,90,365,730],retention,()=>{editing=true;});
+    const apply=btn('Apply',async()=>{
+      const v=Number(days.value);
+      if(v<retention&&!window.confirm('Delete older sessions and observations on the next poll?'))return;
+      try {
+        if(!(await call('set_settings',{retention:v})).ok)throw Error();
+        retention=v;editing=false;message('Retention saved.');
+      }catch(_){message('Could not save retention. Check your write access.');}
+    },'primary');
+    apply.disabled=!retention;
+    body.append(panel(title('History retention'),e('div','row filters gap',label('Keep history for (days)',days),apply),
+      muted('Reducing retention deletes older sessions and observations.')),
+      panel(title('Collector and storage'),e('div','fields',[
+        ['Backend',info.backend],['Collector',h.collector],['Imports',h.imports],['Storage',h.storage],
+        ['Persistence',h.persistence],['Last checkpoint',stamp(h.last_sync)],['Database',h.used_kb+' KiB / '+h.max_mb+' MiB'],
+        ['Free',h.free_kb+' KiB'],['Poll interval',h.poll+' s'],['Grace period',h.grace+' s'],['Checkpoint interval',h.checkpoint+' min']
+      ].map(([k,v])=>e('div','',muted(k),nominal(v)))),muted('Configure collection and storage in /etc/config/client_history.')));
+  }
+  async function refresh() {
+    const id=++seq;
+    loading=true;
+    try {
+      const devices=await call('devices');
+      if(id!==seq||disposed)return;
+      if(!devices.now)throw Error('Missing router time');
+      const c=routerClock(devices.timezone||'UTC');
+      today=c.stamp(devices.now).slice(0,10);
+      if(!from){from=shift(today,-6);to=today;}
+      const dates=calendar(c,from,to);
+      const args={start:dates.a,end:dates.b};
+      const [a,b,config]=await Promise.all([call('history',args),call('observations',args),retention?null:call('settings')]);
+      if(id!==seq||disposed)return;
+      const first=!cal;
+      clock=c;cal=dates;rangeKey=from+to;
+      info=devices;health=info.health||{};stale=!info.last_poll||info.now-info.last_poll>3*(health.poll||15);
+      db=new Map(rows(info).map(r=>[r.mac,{...r,state:stale?'unknown':r.state||(r.online?'online':'offline')}]));
+      sessions=rows(a);events=rows(b);
+      if(config)retention=Number((rows(config)[0]||{}).retention)||0;
+      notice='';loading=false;
+      if(first)controls();
+      if(detail) {
+        const mac=detail, token=++detailSeq;
+        const result=await call('device_history',{mac,before:cursor[cursor.length-1]});
+        if(id!==seq||token!==detailSeq||disposed)return;
+        past=rows(result);
+      }
+      draw();
+      return true;
+    }catch(_){
+      if(id!==seq||disposed)return;
+      loading=false;stale=true;detail=null;detailSeq++;editing=false;
+      db.clear();sessions=[];events=[];past=[];info={};health={};cal=null;retention=0;
+      body.replaceChildren();tools.replaceChildren();nav.replaceChildren();
+      message('Unable to load Client History. Check the collector and admin session, then refresh.');
+      draw();
+    }
+  }
+  header.append(muted('Loading Client History…'));
+  refresh();
+  const timer=setInterval(()=>{
+    if(!root.isConnected){destroy();return;}
+    if(!document.hidden&&!editing&&!loading)refresh();
+  },30000);
+  function destroy(){disposed=true;clearInterval(timer);}
+  return destroy;
+}

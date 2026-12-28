@@ -1,5 +1,5 @@
 -- Loaded by the existing SDK4 OUI dispatcher. No public HTTP endpoints
--- or unauthenticated ACLs. Only fixed methods and validated integers.
+-- or unauthenticated ACLs. Only fixed methods, numbers and validated hexadecimal identifiers.
 local json = require "cjson"
 local M = {}
 local function query(method, payload)
@@ -33,5 +33,20 @@ function M.set_settings(args)
         return {error="Invalid retention"}
     end
     return query("set_settings", string.format('{"retention":%d}', n))
+end
+local function valid_mac(a)
+    return type(a) == "table" and type(a.mac) == "string" and
+        a.mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$")
+end
+function M.set_alias(a)
+    if not valid_mac(a) or type(a.alias_hex) ~= "string" or #a.alias_hex > 512 or
+       #a.alias_hex % 2 ~= 0 or a.alias_hex:find("[^%x]") then
+        return {error="Invalid alias or MAC"}
+    end
+    return query("set_alias", string.format('{"mac":"%s","alias_hex":"%s"}',a.mac,a.alias_hex))
+end
+function M.device_history(a)
+    if not valid_mac(a) or not epoch(a.before) then return {error="Invalid history cursor"} end
+    return query("device_history", string.format('{"mac":"%s","before":%.0f}',a.mac,a.before))
 end
 return M

@@ -16,6 +16,7 @@ apk="dist/$name-$av.apk"
 # Normalize modes even after a ZIP download or a Windows checkout.
 cp -R files "$work/root"
 root=$work/root
+python3 ui/bundle.py "$root"
 find "$root" -type d -exec chmod 755 {} +
 find "$root" -type f -exec chmod 644 {} +
 chmod 755 "$root"/{etc/init.d/client-history,usr/sbin/client-historyd,usr/libexec/rpcd/client-history,usr/lib/client-history/{snapshot,import-logs,import-native,gl-menu}}

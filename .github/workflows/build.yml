@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Optional on main only. Create a new release tag matching control, e.g. v0.6.0. Leave empty to build only.'
+        description: 'Optional on main only. Create a new release tag matching control, e.g. v0.7.0. Leave empty to build only.'
         required: false
         type: string
 permissions:
@@ -42,6 +42,8 @@ jobs:
         run: bash tests/ucode-ci.sh
       - name: Build and validate OpenWrt APK and GL.iNet IPK
         run: bash build.sh
+      - name: Exercise both packaged dashboards in Chrome
+        run: bash tests/browser-ci.sh
       - name: Check artifacts
         working-directory: dist
         run: sha256sum -c SHA256SUMS
@@ -64,6 +66,12 @@ jobs:
         with:
           name: client-history-${{ github.sha }}
           path: dist
+      - uses: actions/checkout@v5
+        with:
+          path: release-source
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
       - name: Verify and publish packages
         working-directory: dist
         env:
@@ -81,7 +89,9 @@ jobs:
             fi
             opts=(--target "$GITHUB_SHA")
           fi
+          awk -v v="${TAG#v}" '/^# /{on=($2==v);next} on' ../release-source/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          printf '\nGL.iNet SDK4 uses the IPK. OpenWrt 25.12 uses the unsigned APK. Verify SHA256SUMS before installation.\n' >> "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" "${opts[@]}" --title "Client History $TAG" \
-            --generate-notes --notes "GL.iNet SDK4 uses the IPK. OpenWrt 25.12 uses the unsigned APK. Check SHA256SUMS and run the diagnostic probe before installation. Hardware validation is pending." \
+            --generate-notes --notes-file "$RUNNER_TEMP/notes.md" \
             *.ipk *.apk *.tar.gz SHA256SUMS
           gh release view "$TAG" --json url,assets --jq '.url, .assets[].name'

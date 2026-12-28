@@ -28,8 +28,8 @@ print(json.load(sys.stdin).get(sys.argv[-1][2:],''))
 cat <<SQL
 -- backend OpenWrt + Ethernet
 BEGIN IMMEDIATE;
-INSERT OR IGNORE INTO devices VALUES('AA','Desk','192.168.8.44','lan1',0,1);
-INSERT INTO sessions VALUES(1,'AA',1,2,NULL,NULL);
+INSERT OR IGNORE INTO devices VALUES('02:00:00:00:00:AA','Desk','192.168.8.44','lan1',0,1);
+INSERT INTO sessions VALUES(1,'02:00:00:00:00:AA',1,2,NULL,NULL);
 INSERT INTO session_detail VALUES(1,'lan1','192.168.8.44','lan','online',NULL);
 COMMIT;
 SQL
@@ -48,6 +48,21 @@ SQL
         assert result['rows'][0]['state']=='online'
         assert call('history',start=1,end=10)['rows'][0]['iface']=='lan1'
         assert call('observations',start=1,end=10)['rows']==[]
+        mac='02:00:00:00:00:AA'
+        with sqlite3.connect(run/'live.db') as con:
+            con.execute('INSERT INTO aliases VALUES(?,?)',(mac,'Vendor name'))
+        label="Jo's 手机"
+        assert call('set_alias',mac=mac,alias_hex=label.encode().hex())['ok']
+        assert call('devices')['rows'][0]['local_alias']==label
+        assert call('history',start=1,end=10)['rows'][0]['name']==label
+        assert call('device_history',mac=mac,before=0)['rows'][0]['name']==label
+        assert call('device_history',mac=mac,before=1)['rows']==[]
+        assert call('set_alias',mac=mac,alias_hex='')['ok']
+        assert call('devices')['rows'][0]['name']=='Vendor name'
+        for bad in ['0','zz','00','0a','ff','eda080','61'*65]:
+            assert call('set_alias',mac=mac,alias_hex=bad)['error']
+        assert call('set_alias',mac='unknown',alias_hex='61')['error']
+        assert call('set_alias',mac=mac,alias_hex='41')['ok']
         assert call('set_settings',retention=9)['error']
         assert call('set_settings',retention=90)['ok']
         assert call('settings')['rows'][0]['retention']==90
@@ -56,5 +71,6 @@ SQL
             os.killpg(proc.pid,15)
         proc.wait(timeout=10)
     with sqlite3.connect(flash/'history.db') as db:
+        assert db.execute('SELECT alias FROM local_aliases').fetchone()==('A',)
         assert db.execute('SELECT retention FROM settings').fetchone()==(90,)
     print('PASS: daemon, status, session and observation queries, settings and shutdown flush')

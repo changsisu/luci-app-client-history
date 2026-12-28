@@ -18,5 +18,13 @@ assert(m.observations({start=1.2,["end"]=9}).error)
 assert(m.set_settings({retention='30'}).error)
 assert(m.set_settings({retention=7}).error)
 assert(#captured==5)
+local mac = '02:00:00:00:00:AA'
+assert(m.set_alias({mac=mac,alias_hex='41'}).ok)
+assert(m.set_alias({mac=mac,alias_hex=''}).ok)
+assert(m.device_history({mac=mac,before=0}).ok)
+assert(m.set_alias({mac=mac,alias_hex='GG'}).error)
+assert(m.set_alias({mac='ab',alias_hex='41'}).error)
+assert(m.device_history({mac=mac,before=-1}).error)
+assert(#captured==8)
 io.popen=old
 print('PASS: SDK4 RPC method routing and input checks')

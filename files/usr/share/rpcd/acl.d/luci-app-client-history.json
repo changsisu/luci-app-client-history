@@ -1,1 +1,24 @@
-{"luci-app-client-history":{"description":"Local client history","read":{"ubus":{"client-history":["history","devices","observations","settings"]}},"write":{"ubus":{"client-history":["set_settings"]}}}}
+{
+  "luci-app-client-history": {
+    "description": "Local client history",
+    "read": {
+      "ubus": {
+        "client-history": [
+          "history",
+          "devices",
+          "observations",
+          "settings",
+          "device_history"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "client-history": [
+          "set_settings",
+          "set_alias"
+        ]
+      }
+    }
+  }
+}

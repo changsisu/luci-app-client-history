@@ -15,3 +15,4 @@ CREATE TABLE IF NOT EXISTS session_detail(
 CREATE TRIGGER IF NOT EXISTS expire_detail AFTER DELETE ON sessions
  BEGIN DELETE FROM session_detail WHERE sid=OLD.id; END;
 CREATE INDEX IF NOT EXISTS session_mac ON sessions(mac,start);
+CREATE TABLE IF NOT EXISTS local_aliases(mac TEXT PRIMARY KEY,alias TEXT NOT NULL);

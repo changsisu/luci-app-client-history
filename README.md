@@ -1,16 +1,28 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.6.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves 0.5.0 data and adds per-session interface history. Live router validation is pending.
+Client History 0.7.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+
+## Dashboard
+
+Open **Applications → Client History** on compatible GL.iNet SDK4 firmware or **Status → Client History** in LuCI. Refresh the browser after upgrading. Both versions share the same dashboard logic and use the host platform's existing authenticated RPC interface.
+
+* **Overview** shows current online devices, distinct devices in the selected dates, session count, and accumulated device hours. Time is clipped to the selected dates. Two devices present for one hour contribute two device hours.
+* **Activity by hour** counts distinct MAC addresses for each weekday and hour in router time, including sessions spanning midnight. Select a square or calendar date to inspect the corresponding sessions. Point observations in Imports are excluded. The overview totals still describe the whole filtered range.
+* **Sessions** uses today, 7 days, 30 days, a calendar month, or a custom inclusive range up to 31 days. Filters include connection type, Wi-Fi band, current device status, hostname, interface, MAC and IP. Unreported bands stay unclassified. Historical rows use the connection recorded at the time. Dates refer to the router's configured timezone, with UTC fallback.
+* **Devices** lists all known devices regardless of the date range. Select a name for its identifiers, recent activity timeline, and full retained session history in batches of 200. This history includes sessions outside the dashboard range. A randomized MAC appears as a separate device.
+* **Local aliases** support up to 64 printable characters. Changes require write access. An alias applies to that MAC across the app, takes priority over GL.iNet names and never edits DHCP or the vendor database. Clearing it restores the imported name or hostname. The next checkpoint saves changes to persistent storage, except in RAM mode.
+* **CSV** exports all matching rows from the selected result set, including rows beyond the displayed page. Timestamps are Unix seconds. A warning appears when a monthly query reaches the 20,001-row cap. Select a smaller range for complete results.
+* **Settings** shows collector and storage health and controls retention. The dashboard refreshes every 30 seconds while visible, pausing while edits are in progress.
 
 ## Builds and releases
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.6.1-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.7.1-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.6.1 -m "Client History 0.6.1"
-git push origin v0.6.1
+git tag -a v0.7.1 -m "Client History 0.7.1"
+git push origin v0.7.1
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -26,7 +38,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.6.0.tar.gz -C ch-probe
+tar xzf client-history-probe-0.7.0.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -48,14 +60,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.6.0-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.7.0-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.6.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.7.0-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
@@ -66,9 +78,9 @@ Wait at least 15 seconds. Check `/etc/init.d/client-history status`, `ubus call 
 
 On a live GL installation, the installer looks for GL firmware markers, SDK4 views, the OUI menu directory and the OUI RPC directory. Refresh the admin panel after upgrading and open **Applications → Client History**. The Vue 2 component uses the current panel’s session through its built-in RPC helper. It does not embed LuCI, request a password, store a session ID or install a public web endpoint. It inherits panel typography, text colors and available theme variables with a fallback accent. Exact colors depend on firmware.
 
-The native view provides monthly history in the router’s time zone, daily session timelines, imported observations, device search, CSV export and retention settings. It refreshes every 30 seconds while visible. Each table displays up to 500 matches. CSV includes all filtered records returned for that day, with timestamps in Unix seconds. The monthly query limit still applies.
+The build bundles the shared JavaScript and styles from ui/ into both platform adapters. Install the built packages so that the adapters include the shared dashboard.
 
-The GL dispatcher authorizes calls to the clienthistory object. The Lua module requires SDK4’s cjson and io.popen support. It exposes only the five Client History operations through the shared local handler. There is no extra session or change to vendor ACLs. Standard OpenWrt has no active OUI integration and uses the LuCI menu and rpcd ACL. If LuCI is installed on GL, the original LuCI interface remains available there too.
+The GL dispatcher authorizes calls to the clienthistory object. The Lua module requires SDK4’s cjson and io.popen support. It exposes only the seven Client History operations through the shared local handler. There is no extra session or change to vendor ACLs. Standard OpenWrt has no active OUI integration and uses the LuCI menu and rpcd ACL. If LuCI is installed on GL, the original LuCI interface remains available there too.
 
 Test after installation by reloading the GL dashboard, viewing history and changing retention. Sign out and verify the dashboard requires login again. If registration was skipped, check /usr/lib/oui-httpd/rpc, /usr/share/oui/menu.d and /www/views. Run `/usr/lib/client-history/gl-menu remove` over SSH to remove matching app-owned SDK4 files and `/usr/lib/client-history/gl-menu install` to register again. Existing conflicting files are preserved. SDK4 compatibility and session behavior must be confirmed on the actual Mudi 7.
 
@@ -101,4 +113,4 @@ The service validates the database at startup. A pre-upgrade backup and periodic
 
 ## Tests
 
-CI runs collector fixtures against two pinned ucode revisions. SQLite tests exercise schema upgrades, RAM buffering, unchanged checkpoints, disconnect grace, roaming, backup rotation, corruption recovery, limits and missing mounts. A daemon test uses mock router I/O with the real SQLite CLI, RPC queries and shutdown flush. Node and Lua tests cover SDK4 requests, session errors and input validation. Package tests extract and compare both payloads and check APK metadata and SDK4 menu hooks. These checks cannot establish live radio behavior, firmware login compatibility or actual flash endurance.
+CI runs browser tests against the packaged SDK4 and LuCI adapters with simulated RPC data, including filtering, aliases, mobile layout, exports and session errors. Unit tests cover timezones, daylight saving transitions, cross-midnight sessions and heatmap counts. CI runs collector fixtures against two pinned ucode revisions. SQLite tests exercise schema upgrades, RAM buffering, unchanged checkpoints, disconnect grace, roaming, backup rotation, corruption recovery, limits and missing mounts. A daemon test uses mock router I/O with the real SQLite CLI, RPC queries and shutdown flush. Node and Lua tests cover SDK4 requests, session errors and input validation. Package tests extract and compare both payloads and check APK metadata and SDK4 menu hooks. These checks cannot establish live radio behavior, firmware login compatibility or actual flash endurance.
