@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.7.4 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.8.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -14,6 +14,18 @@ Open **Applications → Client History** on compatible GL.iNet SDK4 firmware or 
 * **CSV** exports all matching rows from the selected result set, including rows beyond the displayed page. Timestamps are Unix seconds. A warning appears when a monthly query reaches the 20,001-row cap. Select a smaller range for complete results.
 * **Settings** shows collector and storage health and controls retention. The dashboard refreshes every 30 seconds while visible, pausing while edits are in progress.
 
+## Device profiles and monitoring
+
+Choose a device name to edit its alias, choose an icon, assign a group or pin it as a favourite. Profiles use the router's existing storage policy and survive upgrades with the history database. More filters includes group, favourites and devices first known in the last 24 hours. Use **Customize dashboard** and **Hide** to set visible and collapsed panels. These preferences stay in browser storage where available.
+
+Daily usage is cumulative observed time, not traffic volume. Overlaps for one MAC count once. Select a bar in the overview to filter sessions, or in device details to view a day's timeline in router time. Peak simultaneous counts distinct devices from the filtered sessions. A single sighting counts toward peak but contributes zero duration. Unobserved time is not proof of disconnection.
+
+Uptime comes from /proc/uptime. Estimated coverage compares successful polling intervals with elapsed time since the collector started tracking this boot. A long gap earns at most one normal poll interval. Coverage is stored in RAM and does not measure whether every interface was available.
+
+### Offline manufacturer database
+
+The bundled ui/oui.tsv.gz snapshot contains 40,773 globally administered unicast prefixes from the [IEEE MA-L register](https://standards-oui.ieee.org/oui/oui.csv), retrieved 29 December 2026. Source SHA-256 was 8141fb95199bba704a9d444ce4e770fb7e28c168c066f10fb6b9dae5468987e6. Only assignment and organization name are retained. The build indexes these in a separate read-only SQLite file (about 1.6 MiB installed). No MAC address leaves the router for lookup. The registrant may be the network adapter vendor. Locally administered addresses and unlisted prefixes receive no manufacturer guess.
+
 ## Session continuity
 
 Overview and Sessions default to one row per MAC address. Duration totals combine overlapping intervals once and exclude gaps between records. Selecting a heatmap cell or day clips the grouped total to that selection. Use the sort controls to order groups by duration, device name, session count or status. Expand a count for first and last timestamps. Device details show the current Wi-Fi association separately. Live totals advance between fresh polls within the selected interval and return to recorded values when stale. Export CSV follows the active view. Grouped files contain one row per matching device with duration in seconds. Individual files retain full session records. No old rows are merged or deleted by grouping.
@@ -26,11 +38,11 @@ After an upgrade or collector restart, an open session can resume on the same bo
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.7.4-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.8.0-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.7.4 -m "Client History 0.7.4"
-git push origin v0.7.4
+git tag -a v0.8.0 -m "Client History 0.8.0"
+git push origin v0.8.0
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -46,7 +58,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.7.4.tar.gz -C ch-probe
+tar xzf client-history-probe-0.8.0.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -68,14 +80,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.7.4-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.8.0-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.7.4-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.8.0-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
@@ -88,7 +100,7 @@ On a live GL installation, the installer looks for GL firmware markers, SDK4 vie
 
 The build bundles the shared JavaScript and styles from ui/ into both platform adapters. Install the built packages so that the adapters include the shared dashboard.
 
-The GL dispatcher authorizes calls to the clienthistory object. The Lua module requires SDK4’s cjson and io.popen support. It exposes only the seven Client History operations through the shared local handler. There is no extra session or change to vendor ACLs. Standard OpenWrt has no active OUI integration and uses the LuCI menu and rpcd ACL. If LuCI is installed on GL, the original LuCI interface remains available there too.
+The GL dispatcher authorizes calls to the clienthistory object. The Lua module requires SDK4’s cjson and io.popen support. It exposes only the eight Client History operations through the shared local handler. There is no extra session or change to vendor ACLs. Standard OpenWrt has no active OUI integration and uses the LuCI menu and rpcd ACL. If LuCI is installed on GL, the original LuCI interface remains available there too.
 
 Test after installation by reloading the GL dashboard, viewing history and changing retention. Sign out and verify the dashboard requires login again. If registration was skipped, check /usr/lib/oui-httpd/rpc, /usr/share/oui/menu.d and /www/views. Run `/usr/lib/client-history/gl-menu remove` over SSH to remove matching app-owned SDK4 files and `/usr/lib/client-history/gl-menu install` to register again. Existing conflicting files are preserved. SDK4 compatibility and session behavior must be confirmed on the actual Mudi 7.
 

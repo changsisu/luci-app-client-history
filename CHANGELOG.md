@@ -1,3 +1,10 @@
+# 0.8.0
+
+- Add offline IEEE manufacturer lookup, device icons, groups, favourite pinning and 24-hour new-device labels to LuCI and GL.iNet. Aliases remain editable on the device page.
+- Add daily time bars, per-device timelines, peak simultaneous client counts and compact durations.
+- Show router uptime and estimated polling coverage. Customize or collapse overview panels per browser.
+- Existing databases gain a profiles table. Allow approximately 1.6 MiB extra installed space for the local prefix index.
+
 # 0.7.4
 
 - Show one live total duration per device, counting overlaps once and excluding gaps between sessions. Keep current Wi-Fi association time in device details.

@@ -83,3 +83,16 @@
  .ch7 .groups td.nested{display:block;overflow-wrap:anywhere}
  .ch7 .nested .wrap{max-width:100%}
 }
+.ch7 button.fold{float:right;position:relative;z-index:1;margin-left:12px}
+.ch7 .choices{flex-basis:100%;padding:12px;background:var(--paper);border-radius:10px}
+.ch7 .choices label{margin-right:10px}
+.ch7 input[type=checkbox]{appearance:auto;width:16px;height:16px;min-width:16px;min-height:16px;padding:0;accent-color:var(--accent)}
+.ch7 .device-name{max-width:220px;white-space:normal;overflow-wrap:anywhere}
+.ch7 .star{color:var(--warn)}
+.ch7 .bars{display:flex;gap:4px;overflow-x:auto;margin:12px 0}
+.ch7 button.usage-bar{flex:1;min-width:98px;padding:6px;border:0;background:var(--soft)}
+.ch7 button.usage-bar:hover,.ch7 button.usage-bar.chosen{background:var(--tint)}
+.ch7 .bar-track{height:92px;display:flex;justify-content:center;align-items:flex-end;border-bottom:1px solid var(--edge);margin-bottom:6px}
+.ch7 .bar-fill{width:70%;max-width:68px;background:var(--accent);border-radius:5px 5px 0 0}
+.ch7 .segments{max-height:175px;overflow:auto;font-variant-numeric:tabular-nums}
+.ch7 .segments .between{padding:8px 0;border-bottom:1px solid var(--edge)}

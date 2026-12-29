@@ -16,16 +16,17 @@ with sync_playwright() as p:
   page.evaluate("""()=>{
   window.module={exports:{}};
   const now=1798434000;
-  const devs=['Office laptop','Studio tablet','Living room TV','Printer','Kitchen speaker','Test phone'].map((name,i)=>({name,hostname:name,mac:'02:00:11:33:44:5'+i,iface:['Wired / lan1','wlan0 / 5GHz','wlan1 / 2.4GHz','Wired / lan2','wlan0 / 5GHz','wlan2 / 6GHz'][i],ip:'192.168.8.'+(20+i),associated_since:i===0?now-125:null,current_start:i<4?now-60:null,online:i<4?1:0,state:i<4?'online':'offline',first_observed:now-1000000,last_observed:now-5}));
+  const devs=['Office laptop','Studio tablet','Living room TV','Printer','Kitchen speaker','Test phone'].map((name,i)=>({name,known_since:now-20,hostname:name,mac:'02:00:11:33:44:5'+i,iface:['Wired / lan1','wlan0 / 5GHz','wlan1 / 2.4GHz','Wired / lan2','wlan0 / 5GHz','wlan2 / 6GHz'][i],ip:'192.168.8.'+(20+i),associated_since:i===0?now-125:null,current_start:i<4?now-60:null,online:i<4?1:0,state:i<4?'online':'offline',first_observed:now-1000000,last_observed:now-5}));
   const sessions=[];
   for(let i=0;i<70;i++){let start=now-8000-i*7400; sessions.push({...devs[(i*7)%6],id:80-i,start,last_seen:start+(i%5+1)*1200,ended:start+6000,reason:'Disconnected'});}
   Object.assign(sessions[0],{start:now-15,last_seen:now,ended:null,reason:null,moves:'1798433990 wlan1 → wlan0'});
   window.mock=async (f,a)=>{
     if(window.fail)throw Error('expired');
+    if(f==='set_profile'){const d=devs.find(d=>d.mac===a.mac);d.icon=a.icon;d.favourite=a.favourite;d.category=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));return {ok:true};}
     if(f==='set_alias'){const d=devs.find(d=>d.mac===a.mac);d.local_alias=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));d.name=d.local_alias||d.hostname;return {ok:true};}
     if(f==='device_history') return {rows:sessions.filter(r=>r.mac===a.mac)};
     if(f==='history')return {rows:sessions.filter(r=>r.last_seen>=a.start&&r.start<a.end)};
-    return {devices:{now,timezone:'Asia/Singapore',health:{collector:'ok',imports:'ok',storage:'internal',persistence:'ok',poll:15,used_kb:432,max_mb:8,free_kb:54135,checkpoint:5,grace:90},last_poll:now-5,backend:'GL.iNet + Ethernet',rows:devs},observations:{rows:[]},settings:{rows:[{retention:365}]},set_settings:{ok:true}}[f]};
+    return {devices:{now,timezone:'Asia/Singapore',health:{uptime:5000,elapsed:100,monitored:90,collector:'ok',imports:'ok',storage:'internal',persistence:'ok',poll:15,used_kb:432,max_mb:8,free_kb:54135,checkpoint:5,grace:90},last_poll:now-5,backend:'GL.iNet + Ethernet',rows:devs},observations:{rows:[]},settings:{rows:[{retention:365}]},set_settings:{ok:true}}[f]};
   window.$rpcRequest=async(k,[s,n,f,a])=>{if(s!=='sid'||n!=='clienthistory')throw Error();return mock(f,a)};
   }""")
   if platform=='GL':
@@ -39,6 +40,17 @@ with sync_playwright() as p:
   def click(name):page.get_by_role('button',name=name,exact=True).first.click()
   page.locator('.tile').first.wait_for()
   assert page.locator('.tile').count()==168
+  assert page.locator('.usage-bar').count()==7
+  assert '90.0%' in page.locator('.fields').first.inner_text()
+  assert page.get_by_text('New',exact=True).count()==6
+  click('Hide Hourly heatmap')
+  assert not page.locator('.tile').count()
+  click('Show Hourly heatmap')
+  click('Customize dashboard')
+  page.get_by_role('checkbox',name='Daily usage').uncheck()
+  assert not page.locator('.usage-bar').count()
+  click('Restore defaults')
+  click('Done')
   assert page.locator('tbody tr').count()==6
   assert page.locator('h2 .tag').inner_text().startswith('v')
   assert not page.get_by_text('Wi-Fi association',exact=True).count()
@@ -82,6 +94,13 @@ with sync_playwright() as p:
   assert page.locator('tbody tr').count()==1
   click('Office laptop')
   page.get_by_text('Wi-Fi association',exact=True).wait_for()
+  assert page.locator('.segments').count()
+  page.get_by_label('Device icon').select_option('laptop')
+  page.get_by_label('Group',exact=True).fill('Work')
+  page.get_by_label('Favourite',exact=True).check()
+  click('Save profile')
+  page.get_by_text('Device profile saved.',exact=True).wait_for()
+  assert page.get_by_label('Favourite',exact=True).is_checked()
   page.get_by_label('Local alias',exact=True).fill("Jo's 手机")
   click('Save alias')
   page.get_by_text('Alias saved.',exact=True).wait_for()

@@ -14,6 +14,9 @@ with tempfile.TemporaryDirectory() as temp:
     def save(p,text):
         p.write_text(patch(text))
         p.chmod(0o755)
+    with sqlite3.connect(lib/'oui.db') as vendors:
+        vendors.execute("CREATE TABLE vendor(prefix TEXT PRIMARY KEY,company TEXT)")
+        vendors.execute("INSERT INTO vendor VALUES('00000C','Cisco')")
     save(lib/'storage',(lib/'storage').read_text())
     for name,source in [('daemon','files/usr/sbin/client-historyd'),('rpc','files/usr/libexec/rpcd/client-history')]:
         save(root/name,Path(source).read_text())
@@ -52,6 +55,15 @@ SQL
         mac='02:00:00:00:00:AA'
         with sqlite3.connect(run/'live.db') as con:
             con.execute('INSERT INTO aliases VALUES(?,?)',(mac,'Vendor name'))
+        assert result['health']['uptime']>=0 and result['health']['elapsed']>=0
+        with sqlite3.connect(run/'live.db') as con:
+            con.execute("INSERT INTO devices VALUES('00:00:0C:12:34:56','Z','','',0,1)")
+        assert any(r['manufacturer']=='Cisco' for r in call('devices')['rows'])
+        profile=dict(mac=mac,alias_hex="IoT".encode().hex(),icon='camera',favourite=1)
+        assert call('set_profile',**profile)['ok']
+        assert call('devices')['rows'][0]['category']=='IoT'
+        for key,value in [('icon',"x'"),('favourite',3),('alias_hex','ff')]:
+            assert call('set_profile',**{**profile,key:value})['error']
         label="Jo's 手机"
         assert call('set_alias',mac=mac,alias_hex=label.encode().hex())['ok']
         assert call('devices')['rows'][0]['local_alias']==label
@@ -72,6 +84,7 @@ SQL
             os.killpg(proc.pid,15)
         proc.wait(timeout=10)
     with sqlite3.connect(flash/'history.db') as db:
+        assert db.execute('SELECT icon,category,favourite FROM profiles').fetchone()==('camera','IoT',1)
         assert db.execute('SELECT alias FROM local_aliases').fetchone()==('A',)
         assert db.execute('SELECT retention FROM settings').fetchone()==(90,)
     # A package upgrade retains tmpfs. Ensure the next scan sees the prior

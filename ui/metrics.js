@@ -37,7 +37,7 @@ function network(iface) {
   return /^(wl|ap|ath|phy|ra|wi-fi|wifi)/.test(s)?'Other Wi-Fi':'Unknown';
 }
 function matches(row,device,f) {
-  const text=[row.name,row.mac,row.ip,row.iface,device.hostname,device.vendor_alias,device.local_alias].join(' ').toLowerCase();
+  const text=[row.name,row.mac,row.ip,row.iface,device.hostname,device.vendor_alias,device.local_alias,device.category,device.manufacturer].join(' ').toLowerCase();
   const link=network(row.iface);
   return text.includes(f.q.trim().toLowerCase()) &&
     (!f.mac || row.mac.toLowerCase().replace(/[:-]/g,'').includes(f.mac.toLowerCase().replace(/[:-]/g,''))) &&
@@ -134,4 +134,48 @@ function deviceGroups(rows,cal,selection) {
 // Only extrapolate the open tail of the latest interval, within the selected window.
 function totalSeconds(group,now,fresh) {
   return group.seconds+(fresh?Math.max(0,Math.min(now,group.liveEnd)-group.latest.last_seen):0);
+}
+
+function duration(seconds){
+  const n=Math.max(0,Math.floor(seconds)),h=Math.floor(n/3600),m=Math.floor(n/60)%60,s=n%60;
+  return [h?h+'h':'',m?m+'m':'',s||!n?s+'s':''].filter(Boolean).join(' ');
+}
+function manufacturer(d){
+  if(parseInt(d.mac.slice(0,2),16)&2)return 'Private / local MAC';
+  return d.manufacturer||'Unlisted';
+}
+// Combine observations per MAC before counting concurrent clients or daily time.
+function activity(rows,cal){
+  const days=cal.days.map(day=>({...day,seconds:0,segments:[]}));
+  const intervals=new Map(),events=[];
+  for(const r of rows){
+    const a=Math.max(cal.a,r.start),b=Math.min(cal.b,r.last_seen);
+    if(b<a||a>=cal.b)continue;
+    if(!intervals.has(r.mac))intervals.set(r.mac,[]);
+    intervals.get(r.mac).push([a,b]);
+  }
+  for(const list of intervals.values()){
+    const merged=[];
+    for(const [a,b] of list.sort((x,y)=>x[0]-y[0])){
+      const prev=merged[merged.length-1];
+      if(prev&&prev[1]>=a)prev[1]=Math.max(prev[1],b);
+      else merged.push([a,b]);
+    }
+    for(const [a,b] of merged){
+      events.push([a,1],[Math.max(a+1,b),-1]);
+      for(const day of days){
+        if(day.a>b)break;
+        if(day.b<=a)continue;
+        const start=Math.max(a,day.a),end=Math.min(b,day.b);
+        day.seconds+=end-start;
+        if(intervals.size===1)day.segments.push([start,end]);
+      }
+    }
+  }
+  let count=0,peak=0,at=0;
+  for(const [time,delta] of events.sort((a,b)=>a[0]-b[0]||a[1]-b[1])){
+    count+=delta;
+    if(count>peak){peak=count;at=time;}
+  }
+  return {days,peak,at};
 }

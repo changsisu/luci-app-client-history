@@ -45,6 +45,14 @@ function M.set_alias(a)
     end
     return query("set_alias", string.format('{"mac":"%s","alias_hex":"%s"}',a.mac,a.alias_hex))
 end
+function M.set_profile(a)
+    if not valid_mac(a) or type(a.alias_hex) ~= "string" or #a.alias_hex>512 or
+       #a.alias_hex%2~=0 or a.alias_hex:find("[^%x]") or type(a.icon)~="string" or
+       not a.icon:match("^[a-z]+$") or #a.icon>16 or (a.favourite~=0 and a.favourite~=1) then
+        return {error="Invalid device profile"}
+    end
+    return query("set_profile",string.format('{"mac":"%s","alias_hex":"%s","icon":"%s","favourite":%d}',a.mac,a.alias_hex,a.icon,a.favourite))
+end
 function M.device_history(a)
     if not valid_mac(a) or not epoch(a.before) then return {error="Invalid history cursor"} end
     return query("device_history", string.format('{"mac":"%s","before":%.0f}',a.mac,a.before))

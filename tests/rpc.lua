@@ -26,5 +26,7 @@ assert(m.set_alias({mac=mac,alias_hex='GG'}).error)
 assert(m.set_alias({mac='ab',alias_hex='41'}).error)
 assert(m.device_history({mac=mac,before=-1}).error)
 assert(#captured==8)
+assert(m.set_profile({mac=mac,alias_hex='4142',icon='phone',favourite=1}).ok)
+assert(m.set_profile({mac=mac,alias_hex='4142',icon="bad'",favourite=0}).error)
 io.popen=old
 print('PASS: SDK4 RPC method routing and input checks')

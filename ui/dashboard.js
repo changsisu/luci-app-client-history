@@ -2,9 +2,10 @@ function mountHistory(root,request) {
   const weekdays=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const ramp=['rgba(131,155,164,.13)','#b6e5db','#79cebe','#39b3a4','#128a80','#095954'];
   const pad=n=>String(n).padStart(2,'0');
-  const span=s=>s<60?Math.floor(s)+'s':Math.floor(s/3600)+'h '+pad(Math.floor(s/60)%60)+'m';
+  const span=duration;
+  let focusDay='';
   const nominal=x=>x||'—';
-  const blank=()=>({q:'',ip:'',mac:'',link:'',state:''});
+  const blank=()=>({q:'',ip:'',mac:'',link:'',state:'',category:'',flag:''});
   const rows=r=>Array.isArray(r.rows)?r.rows:[];
   let grouped=true,received=0;
   let sortKey='duration',descending=true;
@@ -72,13 +73,15 @@ function mountHistory(root,request) {
     if(detail||tab==='Settings')return;
     const update=k=>v=>{filters[k]=v;page=0;selection=null;draw();};
     const toolbar=e('div','row filters',
-      label('Search',input('search',filters.q,update('q'),'Name, MAC, IP or interface')),
+      label('Search',input('search',filters.q,update('q'),'Name, MAC, IP, vendor or group')),
       label('Connection',select([['','All connections'],'Ethernet','Wi-Fi','2.4 GHz','5 GHz','6 GHz','Other Wi-Fi','Unknown'],filters.link,update('link'))),
       label('Current status',select([['','All states'],'online','idle','offline','unknown'],filters.state,update('state'))),
       btn(expanded?'Fewer filters':'More filters',()=>{expanded=!expanded;controls();},expanded?'chosen':''),
       btn('Reset',()=>{filters=blank();selection=null;page=0;expanded=false;setRange(shift(today,-6),today);}));
     tools.append(toolbar);
     if(expanded)tools.append(e('div','row filters gap',
+      label('Device filter',select([['','All devices'],['fav','Favourites'],['new','New in 24 hours']],filters.flag,update('flag'))),
+      label('Group contains',input('text',filters.category,update('category'),'Group name')),
       label('MAC contains',input('text',filters.mac,update('mac'),'AA:BB:CC')),
       label('IP contains',input('text',filters.ip,update('ip'),'192.168.8.'))));
     if(tab==='Devices') {tools.append(muted('All known devices · Filters use the latest recorded connection.'));return;}
@@ -151,8 +154,89 @@ function mountHistory(root,request) {
     const value=['online','offline','idle'].includes(state)?state:'unknown';
     return e('span','tag status-'+value,value);
   }
+  const icons={auto:'',phone:'📱',laptop:'💻',desktop:'🖥️',tablet:'📲',camera:'📷',tv:'📺',speaker:'🔊',printer:'🖨️',router:'📡',iot:'💡',game:'🎮',watch:'⌚'};
+  const newDevice=d=>d.known_since>0 && d.known_since<=info.now && info.now-d.known_since<86400;
+  function profileEditor(d){
+    const icon=select(Object.keys(icons).map(k=>[k,icons[k]+' '+(k==='auto'?'No icon':k)]),d.icon||'auto',()=>{editing=true;});
+    const category=input('text',d.category||'',()=>{editing=true;},'Home, work, IoT…');
+    const fav=e('input');fav.type='checkbox';fav.checked=!!d.favourite;fav.onchange=()=>{editing=true;};
+    return e('div','row filters gap',label('Device icon',icon),label('Group',category),label('Favourite',fav),
+      btn('Save profile',async()=>{
+        try{
+          const reply=await call('set_profile',{mac:d.mac,icon:icon.value,alias_hex:hexName(category.value),favourite:+fav.checked});
+          if(!reply.ok)throw Error();
+          editing=false;
+          if(await refresh())message('Device profile saved.');
+        }catch(_){message('Could not save profile. Use a group of up to 64 printable characters and check write access.');}
+      },'primary'));
+  }
+  const optionsKey='client-history-layout-v1';
+  let prefs={},customizing=false;
+  try{const saved=JSON.parse(localStorage.getItem(optionsKey));if(saved&&typeof saved==='object')prefs=saved;}catch(_){}
+  const sections={summary:'Summary',health:'Monitoring',hour:'Hourly heatmap',day:'Daily activity',rank:'Most active devices',usage:'Daily usage'};
+  function change(key,value){
+    prefs[key]=value;
+    try{localStorage.setItem(optionsKey,JSON.stringify(prefs));}catch(_){}
+    draw();
+  }
+  function customization(){
+    const box=e('div','between gap',muted('Overview'),btn(customizing?'Done':'Customize dashboard',()=>{customizing=!customizing;draw();},'link'));
+    if(customizing){
+      const choices=e('div','row choices');
+      for(const [k,v] of Object.entries(sections)){
+        const cb=e('input');cb.type='checkbox';cb.checked=!prefs[k];cb.onchange=()=>change(k,!cb.checked);
+        choices.append(e('label','row',cb,v));
+      }
+      choices.append(btn('Restore defaults',()=>{prefs={};change('summary',false);},'link'));
+      box.append(choices);
+    }
+    return box;
+  }
+  function fold(key,content){
+    if(prefs[key])return null;
+    const closed=prefs[key+'Closed'];
+    const toggle=btn(closed?'Show':'Hide',()=>change(key+'Closed',!closed),'link',(closed?'Show ':'Hide ')+sections[key]);
+    toggle.setAttribute('aria-expanded',String(!closed));
+    if(closed)return panel(between(title(sections[key]),toggle));
+    content.prepend(toggle);toggle.classList.add('fold');
+    return content;
+  }
+  function usage(days,individual=false){
+    const chart=e('div','bars');
+    const max=Math.max(1,...days.map(d=>d.seconds));
+    for(const d of days){
+      const fill=e('span','bar-fill');
+      fill.style.height=100*d.seconds/max+'%';
+      const column=e('div','bar-col',muted(d.seconds?duration(d.seconds):'—'),e('div','bar-track',fill),muted(d.day.slice(5).replace('-','/')));
+      const text=d.day+' · '+duration(d.seconds);
+      const bar=btn(column,()=>{
+        if(individual){focusDay=d.day;draw();}
+        else {selection=selection===d.day?null:d.day;page=0;draw();}
+      },'usage-bar'+((individual?focusDay:selection)===d.day?' chosen':''),text);
+      chart.append(bar);
+    }
+    return panel(title('Daily usage'),muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter sessions.'),chart,
+      muted(days.length?'Tallest bar · '+duration(Math.max(...days.map(d=>d.seconds))):''));
+  }
+  function timeline(days){
+    const day=days.find(d=>d.day===focusDay)||days[days.length-1];
+    const picker=select(days.map(d=>d.day),day.day,v=>{focusDay=v;draw();});
+    picker.setAttribute('aria-label','Timeline date');
+    const track=e('div','rail track');
+    for(const [a,b] of day.segments){
+      const mark=e('span','fill');
+      mark.style.left=(100*(a-day.a)/(day.b-day.a))+'%';
+      mark.style.width=Math.max(.2,100*(b-a)/(day.b-day.a))+'%';
+      mark.title=stamp(a)+' – '+stamp(b);track.append(mark);
+    }
+    return panel(between(title('Connection timeline'),picker),muted(duration(day.seconds)+' observed · Gaps indicate no recorded activity'),
+      e('div','gap',track),between(muted('00:00'),muted('24:00')),
+      e('div','segments',day.segments.map(([a,b])=>e('div','between',stamp(a).slice(11)+' – '+(b===day.b?'24:00':stamp(b).slice(11)),duration(b-a)))));
+  }
   function deviceLink(r){
-    return e('div','',db.has(r.mac)?btn(name(r),()=>openDevice(r.mac),'link'):name(r),name(r)!==r.mac?muted(r.mac):null);
+    const d=current(r.mac);
+    return e('div','device-name',d.favourite?e('span','star','★ '):null,icons[d.icon]||'',db.has(r.mac)?btn(name(r),()=>openDevice(r.mac),'link'):name(r),name(r)!==r.mac?muted(r.mac):null,
+      muted([manufacturer(d),d.category].filter(Boolean).join(' · ')),newDevice(d)?e('span','tag','New'):null);
   }
   function runningTime(start,state) {
     if(!start||state!=='online'||stale)return '—';
@@ -165,7 +249,7 @@ function mountHistory(root,request) {
     const age=Math.max(0,Math.floor((performance.now()-received)/1000));
     if(info.now+age-info.last_poll>3*(health.poll||15)){node.textContent='—';return;}
     const n=Math.max(0,info.now+age-Number(node.dataset.start));
-    node.textContent=n<60?span(n):span(n)+' '+pad(n%60)+'s';
+    node.textContent=span(n);
   }
   function currentTime(d){
     const value=runningTime(d.associated_since||d.current_start,d.state);
@@ -178,12 +262,14 @@ function mountHistory(root,request) {
   }
   function renderTotal(node){
     const seconds=total(node.group);
-    node.textContent=span(seconds)+(seconds>=60?' '+pad(seconds%60)+'s':'');
+    node.textContent=span(seconds);
   }
   function sortGroups(groups){
     const read={duration:total,device:name,count:g=>g.rows.length,status:g=>current(g.mac).state}[sortKey];
     const values=new Map(groups.map(g=>[g,read(g)]));
     return groups.sort((a,b)=>{
+      const pinned=(current(b.mac).favourite||0)-(current(a.mac).favourite||0);
+      if(pinned)return pinned;
       const x=values.get(a),y=values.get(b);
       const cmp=typeof x==='number'?x-y:String(x).localeCompare(y,undefined,{numeric:true,sensitivity:'base'});
       return (descending?-cmp:cmp)||a.mac.localeCompare(b.mac);
@@ -295,8 +381,12 @@ function mountHistory(root,request) {
     body.replaceChildren();
     if(detail){drawDevice();return;}
     if(tab==='Settings'){drawSettings();return;}
-    const ok=r=>matches(r,current(r.mac),filters);
-    const devices=[...db.values()].filter(ok);
+    const ok=r=>{
+      const d=current(r.mac);
+      return matches(r,d,filters)&&(!filters.flag||(filters.flag==='fav'?d.favourite:newDevice(d)))&&
+        (d.category||'').toLowerCase().includes(filters.category.toLowerCase());
+    };
+    const devices=[...db.values()].filter(ok).sort((a,b)=>(b.favourite||0)-(a.favourite||0));
     if(tab==='Devices'){
       body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(devices,'devices'))),
         table(['Device','Current state','IP address','Interface','First recorded','Last seen'],devices,
@@ -313,18 +403,41 @@ function mountHistory(root,request) {
     }
     const found=sessions.filter(ok);
     const stats=analyze(found,cal,selection);
+    let allGroups;
     if(tab==='Overview'){
       const active=devices.filter(r=>r.state==='online').length;
-      body.append(e('div','metrics',
+      const summary=activity(found,cal);
+      allGroups=deviceGroups(found,cal,null);
+      stats.seconds=0;
+      for(const g of allGroups){
+        stats.clients.get(g.mac).seconds=g.seconds;
+        stats.seconds+=g.seconds;
+      }
+      body.append(customization());
+      if(!prefs.summary)body.append(e('div','metrics',
         stat('Online now',stale?'—':active,devices.length+' known devices'),
         stat('Unique devices',stats.clients.size,'Selected dates'),
         stat('Sessions',found.length,'Overlapping the range'),
         stat('Device hours',(stats.seconds/3600).toFixed(1),'Sum of observed time')),
-        heatmap(stats),e('div','split',calendarPanel(stats),rankings(stats)));
+        e('div','metrics',
+          stat('Peak simultaneous',summary.peak,summary.at?stamp(summary.at):'No activity'),
+          stat('New devices',devices.filter(newDevice).length,'First known in 24 hours'),
+          stat('Favourites',devices.filter(d=>d.favourite).length,'Pinned devices'),
+          stat('Groups',new Set(devices.map(d=>d.category).filter(Boolean)).size,'Named groups')));
+      const coverage=h.elapsed>0?Math.min(100,100*h.monitored/h.elapsed).toFixed(1)+'%':'—';
+      const monitor=panel(title('Monitoring'),e('div','fields',
+        e('div','',muted('Router uptime'),h.uptime==null?'—':duration(h.uptime)),
+        e('div','',muted('Estimated poll coverage'),coverage),
+        e('div','',muted('Time monitored'),h.monitored==null?'—':duration(h.monitored))),
+        muted('Successful polling time since monitoring started this boot. Coverage includes periods with no clients.'));
+      for(const section of [fold('health',monitor),fold('hour',heatmap(stats)),fold('usage',usage(summary.days))])
+        if(section)body.append(section);
+      const panels=[fold('day',calendarPanel(stats)),fold('rank',rankings(stats))].filter(Boolean);
+      if(panels.length)body.append(panels.length===1?panels[0]:e('div','split',panels));
     }
     const list=stats.selected;
     const picked=typeof selection==='number'?weekdays[Math.floor(selection/24)]+' '+pad(selection%24)+':00':selection;
-    const groups=grouped?sortGroups(deviceGroups(list,cal,selection)):[];
+    const groups=grouped?sortGroups(allGroups&&selection==null?allGroups:deviceGroups(list,cal,selection)):[];
     const view=select([['group','Grouped by device'],['rows','Individual sessions']],grouped?'group':'rows',v=>{grouped=v==='group';page=0;draw();});
     view.setAttribute('aria-label','Session view');
     const options=row(view);
@@ -358,7 +471,7 @@ function mountHistory(root,request) {
   }
   async function openDevice(mac,before=0,back=false) {
     const id=++detailSeq;
-    if(detail!==mac){aliasDraft=current(mac).local_alias||'';cursor=[0];}
+    if(detail!==mac){focusDay=typeof selection==='string'?selection:to;aliasDraft=current(mac).local_alias||'';cursor=[0];}
     detail=mac;editing=false;page=0;past=[];notice='';controls();draw();
     try {
       const response=await call('device_history',{mac,before});
@@ -390,24 +503,16 @@ function mountHistory(root,request) {
     const next=btn('Older',()=>openDevice(detail,list[list.length-1].id));
     back.disabled=cursor.length===1;next.disabled=past.length<=200;
     const range=sessions.filter(r=>r.mac===detail);
-    const stats=analyze(range,cal,null);
     const detailPanel=panel(between(title(name(d)),badge(d.state)),
-      fields([['MAC address',d.mac],['Hostname',d.hostname],['GL.iNet name',d.vendor_alias],['Latest IP',d.ip],
+      fields([['Manufacturer (OUI)',manufacturer(d)],['MAC address',d.mac],['Hostname',d.hostname],['GL.iNet name',d.vendor_alias],['Latest IP',d.ip],
         ['Interface',connection(d.iface)],['Current duration',currentTime(d)],['First recorded',stamp(d.first_observed)],['Last seen',stamp(d.last_observed)],['Native timestamp',stamp(d.native_time)]]),
       e('div','row filters',label('Local alias',text),btn('Save alias',()=>saveName(text.value),'primary'),btn('Clear alias',()=>saveName(''))),
+      profileEditor(d),
       muted('Local names take precedence over imported names. Clearing restores the original name.'));
-    const day=typeof selection==='string'?selection:to;
-    const a=clock.start(day),b=clock.start(shift(day,1));
-    const track=e('div','rail track');
-    for(const r of range.filter(r=>r.start<b&&r.last_seen>=a)){
-      const segment=e('span','fill');
-      segment.style.left=(100*(Math.max(a,r.start)-a)/(b-a))+'%';
-      segment.style.width=Math.max(.4,100*(Math.min(b,r.last_seen)-Math.max(a,r.start))/(b-a))+'%';
-      segment.title=stamp(r.start)+' – '+stamp(r.last_seen);track.append(segment);
-    }
+    const daily=activity(range,cal).days;
     body.append(btn('‹ Back to '+tab,()=>switchTab(tab),'link'),detailPanel,
-      panel(between(title('Activity · '+from+' – '+to),muted(range.length+' sessions · '+span(stats.seconds))),
-        e('div','gap',track),between(muted(day+' · 00:00'),muted('24:00'))),
+      panel(between(title('Activity · '+from+' – '+to),muted(range.length+' sessions · '+span(daily.reduce((sum,day)=>sum+day.seconds,0))))),
+      usage(daily,true),timeline(daily),
       panel(between(title('All retained sessions'),row(back,next)),muted('Newest first · Batch '+cursor.length),sessionTable(list,true)));
   }
   function drawSettings(){

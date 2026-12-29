@@ -1,8 +1,8 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds}=
+const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds,activity,duration,manufacturer}=
   new Function(fs.readFileSync('ui/metrics.js','utf8')+
-  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds};')();
+  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds,activity,duration,manufacturer};')();
 const c=routerClock('Asia/Singapore');
 assert.equal(c.stamp(1798434000),'2026-12-28 13:00:00');
 const ny=routerClock('America/New_York');
@@ -52,3 +52,10 @@ assert.equal(totalSeconds(active74,100,true),50);
 assert.equal(totalSeconds(active74,78,false),35);
 assert.equal(totalSeconds(grouped73[0],100,true),50);
 console.log('PASS: live duration, overlap, gaps, selection bounds and stale data');
+const data80=activity(periods,{a:10,b:90,days:[{a:10,b:35},{a:35,b:90}]});
+assert.equal(data80.peak,2);
+assert.equal(data80.at,20);
+assert.deepEqual(data80.days.map(d=>d.seconds),[40,35]);
+assert.equal(duration(3632),'1h 32s');
+assert.equal(duration(0),'0s');
+assert.equal(manufacturer({mac:'02:00:00:00:00:00',manufacturer:'Test'}),'Private / local MAC');
