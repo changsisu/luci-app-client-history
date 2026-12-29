@@ -2,6 +2,18 @@
 . /usr/lib/client-history/storage
 # The live DB and markers are in tmpfs. A cold restore cannot prove continuity.
 mode=cold
+. "$LIB/power"
+BASE_GRACE=$GRACE
+DEFAULT_POLL=$POLL
+DEFAULT_FLUSH=$FLUSH
+DEFAULT_POWER=$(config power custom)
+case "$DEFAULT_POWER" in auto|balanced|battery|performance) DEFAULT_IDLE=120;; *) DEFAULT_POWER=custom; DEFAULT_IDLE=0;; esac
+EMPTY=0
+FAILURES=0
+SKIPPED=0
+MAINT=0
+SIGNATURE=none
+RESTARTS=$(cat "$RUN/restarts" 2>/dev/null || echo 0)
 if [ -s "$DB" ] && [ "$(cat "$RUN/origin" 2>/dev/null)" = "$DIR" ] && valid "$DB"; then
  mode=resume
 fi
@@ -13,6 +25,7 @@ if [ "$mode" = cold ]; then
  rm -f "$RUN/last" "$RUN/backend"
  logger -t client-history 'Cold start or restored database'
 elif [ -f "$RUN/active" ]; then
+ RESTARTS=$((RESTARTS+1)); echo "$RESTARTS" > "$RUN/restarts"
  logger -t client-history 'Unexpected collector restart (unclean exit). Check procd and kernel logs.'
 elif [ -f "$RUN/upgrade" ]; then
  logger -t client-history 'Package upgrade. Checking session continuity.'
@@ -49,22 +62,43 @@ sample() {
 health() {
  up=$(uptime_seconds)
  elapsed=$((up-first_sample))
- free=$(free_kb "$DIR" 2>/dev/null)
+ if [ "$MODE" != usb ] || [ "$NOW" -ge "${SPACE_NEXT:-0}" ]; then
+  free=$(free_kb "$DIR" 2>/dev/null)
+  SPACE_NEXT=$((NOW+900))
+ fi
  sync_time=$(cat "$RUN/synced" 2>/dev/null || echo 0)
+ used=$(size_kb "$DB")
+ days=-1
+ if [ "$((up-initial_up))" -ge 3600 ] && [ "$used" -gt "$initial_size" ]; then
+  days=$(( (MAX*1024-used)*(up-initial_up)/(used-initial_size)/86400 ))
+ fi
  recovered=0
  [ ! -f "$RUN/recovery" ] || recovered=1
- printf '{"uptime":%s,"monitored":%s,"elapsed":%s,"storage":"%s","used_kb":%s,"free_kb":%s,"max_mb":%s,"poll":%s,"checkpoint":%s,"grace":%s,"last_sync":%s,"recovered":%s,"collector":"%s","persistence":"%s","imports":"%s"}\n' \
- "$up" "$covered" "$elapsed" "$MODE" "$(size_kb "$DB")" "${free:-0}" "$MAX" "$POLL" "$FLUSH" "$GRACE" "$sync_time" "$recovered" "$STATUS" "$SAVE" "$IMPORT" > "$RUN/health.new" &&
+ printf '{"days_left":%s,"power":"%s","battery":%s,"charging":"%s","failures":%s,"skipped":%s,"restarts":%s,"uptime":%s,"monitored":%s,"elapsed":%s,"storage":"%s","used_kb":%s,"free_kb":%s,"max_mb":%s,"poll":%s,"checkpoint":%s,"grace":%s,"last_sync":%s,"recovered":%s,"collector":"%s","persistence":"%s","imports":"%s"}\n' \
+ "$days" "$POWER" "$BATTERY" "$CHARGING" "$FAILURES" "$SKIPPED" "$RESTARTS" "$up" "$covered" "$elapsed" "$MODE" "$used" "${free:-0}" "$MAX" "$POLL" "$FLUSH" "$GRACE" "$sync_time" "$recovered" "$STATUS" "$SAVE" "$IMPORT" > "$RUN/health.new" &&
  mv "$RUN/health.new" "$RUN/health"
 }
+initial_size=$(size_kb "$DB")
+initial_up=$(uptime_seconds)
 SAVE=pending
 IMPORT=ok
 while :; do
  NOW=$(date +%s)
  STATUS=ok
- if ! space "$RUN" "$(( $(size_kb "$DB")+256 ))"; then
+ plan=$(sqlite3 -readonly -list -separator ' ' "$DB" 'SELECT power,poll,flush,idle,detail,schedule FROM policy;')
+ read -r PROFILE CUSTOM MINUTES IDLE DETAIL SCHEDULE <<EOF
+${plan:-$DEFAULT_POWER $DEFAULT_POLL $DEFAULT_FLUSH $DEFAULT_IDLE 0 off}
+EOF
+ power_plan
+ echo "$POLL" > "$RUN/poll"
+ if [ "$NOW" -lt 1704067200 ] || [ "$LAST" -gt "$((NOW+60))" ]; then
+  STATUS=clock-invalid
+ elif ! space "$RUN" "$(( $(size_kb "$DB")+256 ))"; then
   STATUS=low-memory
  else
+  if [ "$NOW" -ge "$MAINT" ] && [ "$POWER" != low ]; then
+   if write_db < "$LIB/archive.sql"; then MAINT=$((NOW+86400)); else STATUS=maintenance-failed; MAINT=$((NOW+3600)); fi
+  fi
   if [ "$NOW" -ge "$NEXT" ]; then
    IMPORT=ok
    if [ -f /etc/oui-tertf/client.db ]; then
@@ -75,7 +109,7 @@ while :; do
    else
     "$LIB/import-logs" >/dev/null || IMPORT=logs-failed
    fi
-   NEXT=$((NOW+300))
+   case "$POWER" in low|battery) NEXT=$((NOW+1800));; *) NEXT=$((NOW+300));; esac
   fi
   if ! CH_START="$mode" "$LIB/snapshot" "$LAST" "$GRACE" > "$T" || ! grep -q '^COMMIT;' "$T"; then
    STATUS=discovery-failed
@@ -83,6 +117,8 @@ while :; do
    STATUS=database-write-failed
   else
    sample
+   if grep -q '^INSERT INTO seen ' "$T"; then EMPTY=0
+   elif [ "$EMPTY" = 0 ]; then EMPTY=$NOW; fi
    mode=normal
    LAST=$(date +%s)
    echo "$LAST" > "$RUN/last"
@@ -92,14 +128,28 @@ while :; do
  fi
  if [ "$MODE" = ram ]; then
   SAVE=volatile
+ elif [ -f "$RUN/detached" ]; then
+  SAVE=detached
  elif ! mounted; then
   SAVE=unmounted
- elif ! space "$DIR" "$(size_kb "$DB")"; then
-  SAVE=low-space
  elif [ "$NOW" -ge "$SYNC" ] || [ -f "$RUN/dirty" ]; then
   rm -f "$RUN/dirty"
-  if checkpoint; then SAVE=ok; SYNC=$((NOW+FLUSH*60))
-  else SAVE=checkpoint-failed; SYNC=$((NOW+60)); fi
+  # SQLite header change counter, sampled before checkpoint to avoid losing concurrent edits.
+  signature=$(od -An -tu1 -j24 -N4 "$DB" 2>/dev/null)
+  if [ -n "$signature" ] && [ "$signature" = "$SIGNATURE" ] && [ "$SAVE" = ok ]; then
+   SKIPPED=$((SKIPPED+1)); SYNC=$((NOW+FLUSH*60))
+  elif ! space "$DIR" "$(size_kb "$DB")"; then
+   SAVE=low-space; SYNC=$((NOW+300))
+  elif checkpoint; then
+   SAVE=ok; SYNC=$((NOW+FLUSH*60)); SIGNATURE=$signature; RETRY=60
+  else
+   SAVE=checkpoint-failed; FAILURES=$((FAILURES+1)); RETRY=${RETRY:-60}; SYNC=$((NOW+RETRY))
+   if [ "$RETRY" -lt 900 ]; then RETRY=$((RETRY*2)); fi
+  fi
+ fi
+ if [ "$SCHEDULE" != off ] && [ "$POWER" != low ] && [ "$STATUS" = ok ] && [ "$NOW" -ge "${BACK_NEXT:-0}" ]; then
+  BACK_NEXT=$((NOW+3600))
+  sh "$LIB/manage" scheduled "$SCHEDULE" > "$RUN/schedule-status"
  fi
  health
  if [ "$STATUS:$SAVE:$IMPORT" != "${previous:-}" ]; then

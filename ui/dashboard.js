@@ -67,10 +67,10 @@ function mountHistory(root,request) {
     controls();draw();
   }
   function controls() {
-    nav.replaceChildren(...['Overview','Sessions','Devices','Imports','Settings'].map(t=>
+    nav.replaceChildren(...['Overview','Sessions','Devices','Imports','Settings','Backup & recovery'].map(t=>
       btn(t,()=>switchTab(t),!detail&&tab===t?'chosen':'')));
     tools.replaceChildren();
-    if(detail||tab==='Settings')return;
+    if(detail||tab==='Settings'||tab==='Backup & recovery')return;
     const update=k=>v=>{filters[k]=v;page=0;selection=null;draw();};
     const toolbar=e('div','row filters',
       label('Search',input('search',filters.q,update('q'),'Name, MAC, IP, vendor or group')),
@@ -380,6 +380,7 @@ function mountHistory(root,request) {
       (sessions.length>=20001||events.length>=20001?'Query limit reached. Narrow the date range for complete results.':'')));
     body.replaceChildren();
     if(detail){drawDevice();return;}
+    if(tab==='Backup & recovery'){maintenance();return;}
     if(tab==='Settings'){drawSettings();return;}
     const ok=r=>{
       const d=current(r.mac);
@@ -515,6 +516,135 @@ function mountHistory(root,request) {
       usage(daily,true),timeline(daily),
       panel(between(title('All retained sessions'),row(back,next)),muted('Newest first · Batch '+cursor.length),sessionTable(list,true)));
   }
+  async function maintenance(){
+    const area=e('div','maintenance'), status=e('div','notice','Checking database and firmware preservation…');
+    status.setAttribute('role','status');
+    body.append(status,area);
+    const manage=async(op,arg='')=>{
+      const res=await request('manage',{op,arg});
+      if(!res||res.error)throw Error(res?.error||'Management request failed');
+      return res;
+    };
+    let busy=false;
+    function action(name,fn,style=''){
+      return btn(name,async()=>{
+        if(busy)return;
+        busy=true; status.hidden=false; status.textContent='Working…';
+        try{status.textContent=await fn()||'Cancelled.';}
+        catch(err){status.textContent=err.message||'Request failed. Check admin access.';}
+        finally{busy=false;}
+      },style);
+    }
+    const save=(name,data)=>{
+      const a=e('a');a.href=URL.createObjectURL(new Blob([data]));a.download='client-history-'+name;
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    };
+    const fields=items=>e('div','fields',items.map(([k,v])=>e('div','',muted(k),String(v))));
+    let x;
+    try{x=await manage('inspect');}
+    catch(_){status.textContent='Recovery tools require administrator access and the matching router package.';return;}
+    status.hidden=true;
+    const h=health;
+    const pass=input('password','',()=>{},'Optional password');
+    pass.autocomplete='new-password';
+    pass.disabled=!window.crypto?.subtle;
+    async function protect(bytes,decrypt){
+      if(!window.crypto?.subtle||!pass.value)throw Error('Use HTTPS and supply the backup password.');
+      const enc=new TextEncoder(), salt=decrypt?bytes.slice(4,20):crypto.getRandomValues(new Uint8Array(16));
+      const iv=decrypt?bytes.slice(20,32):crypto.getRandomValues(new Uint8Array(12));
+      const key=await crypto.subtle.importKey('raw',enc.encode(pass.value),'PBKDF2',false,['deriveKey']);
+      const aes=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},key,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+      if(decrypt)return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv},aes,bytes.slice(32)));
+      return new Blob(['CHE1',salt,iv,await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,bytes)]);
+    }
+    async function download(op){
+      const {ticket,bytes}=await manage(op);
+      if(!bytes||bytes>33554432)throw Error('Browser backups are limited to 32 MiB compressed.');
+      const out=new Uint8Array(bytes);
+      for(let i=0;i<bytes;){
+        const part=atob((await manage('get',ticket+','+i)).data);
+        if(!part.length)throw Error('Transfer interrupted');
+        out.set(Uint8Array.from(part,c=>c.charCodeAt(0)),i);i+=part.length;
+        status.textContent='Downloading '+Math.floor(i*100/bytes)+'%';
+      }
+      save(today+(pass.value?'.ch9.enc':'.ch9'),pass.value?await protect(out,false):out);
+      return 'Download requested. Confirm the file is saved off the router before upgrading.';
+    }
+    const file=e('input');file.type='file';
+    const preview=e('div');
+    const scope=select([['full','Everything'],['history','Device history'],['profiles','Profiles and local aliases'],['config','Retention and power policy']],'full',()=>{});
+    async function upload(){
+      preview.replaceChildren();
+      const f=file.files[0];
+      if(!f||f.size>33554500)throw Error('Choose a backup of up to 32 MiB.');
+      let bytes=new Uint8Array(await f.arrayBuffer());
+      if(String.fromCharCode(...bytes.slice(0,4))==='CHE1')bytes=await protect(bytes,true);
+      const t=(await manage('begin')).ticket;
+      for(let i=0;i<bytes.length;i+=9216){
+        status.textContent='Uploading '+Math.floor(i*100/bytes.length)+'%';
+        await manage('put',[t,i,btoa(String.fromCharCode(...bytes.slice(i,i+9216)))].join(','));
+      }
+      const r=await manage('preview',t);
+      preview.append(fields([['Created',stamp(r.created)],['Firmware',r.firmware],['Version',r.version],['Devices',r.devices],['Sessions',r.sessions],['Profiles',r.profiles]]),
+        row(label('Replace',scope),action('Restore selected data',()=>restore('restore',r.ticket+','+scope.value),'primary')));
+      return 'Checksum and database verified. Review the selection before restoring.';
+    }
+    async function restore(op,arg){
+      if(!confirm('Replace the selected records? A rollback copy will be created. Restored sessions will be closed at their last observation.'))return;
+      await manage(op,arg);retention=0;await refresh();message('Restore completed.');return 'Restored.';
+    }
+    file.onchange=()=>preview.replaceChildren();
+    const power=select([['auto','Automatic'],['balanced','Balanced'],['battery','Battery saver'],['performance','Performance'],['custom','Custom']],x.power,()=>{});
+    const number=(v,min,max)=>{const n=input('number',v,()=>{});n.min=min;n.max=max;n.required=true;return n;};
+    const poll=number(x.poll,5,60),flush=number(x.flush,5,60),idle=number(x.idle,0,120);
+    power.onchange=()=>{poll.disabled=flush.disabled=power.value!=='custom';};power.onchange();
+    const detail=select([[0,'Keep full detail'],[30,'30 days'],[90,'90 days']],x.detail,()=>{});
+    const schedule=select([['off','Off'],['daily','Daily · 7 slots'],['weekly','Weekly · 4 slots']],x.schedule,()=>{});
+    schedule.disabled=h.storage!=='usb';
+    const policy=action('Save policy',async()=>{
+      if([poll,flush,idle].some(n=>!n.reportValidity()))throw Error('Check interval limits');
+      if(+detail.value&&detail.value!=x.detail&&!confirm('Older session details and raw observations will be removed at maintenance. Download a backup first.'))return;
+      await manage('policy',[power,poll,flush,idle,detail,schedule].map(n=>n.value).join(','));
+      return 'Saved. Power changes take effect at the next poll. Summaries run during maintenance.';
+    },'primary');
+    const usb=h.storage==='usb';
+    const drives=await manage('drives').catch(()=>({}));
+    const destinations=[['internal','Internal flash'],['ram','RAM only'],...(drives.drives||[]).map(d=>['usb,'+d,'/mnt/'+d])];
+    const target=select(destinations,usb?'usb,'+drives.current:h.storage,()=>{});
+    const limit=number(drives.limit||h.max_mb,1,1024),reserve=number(drives.reserve||2048,512,65536);
+    const migrate=action('Apply storage settings',async()=>{
+      if(!target.value||!limit.reportValidity()||!reserve.reportValidity())throw Error('Check destination and limits');
+      if(!confirm('This restarts collection. Save a backup first. RAM-only history will be lost on reboot. Continue?'))return;
+      await manage('storage',[target.value.includes(',')?target.value:target.value+',',limit.value,reserve.value].join(','));
+      return 'Storage updated. Refresh to check persistence after the next poll.';
+    });
+
+    area.append(
+      panel(title('Firmware upgrade'),fields([['Live database',x.integrity?'Verified':'Check failed'],['System backup list',x.preserved?'Database and configuration listed':usb?'Retain the USB drive':'Preservation unconfirmed'],['Local fallback',x.backup?'Verified':'Unavailable']]),
+        muted('Save a full backup to another device. Enable Keep Settings if supported. After flashing, reinstall the compatible package, check the history and restore if needed. A reset can erase all internal copies.'),
+        row(action('Prepare for upgrade',()=>download('prepare'),'primary'),action('Download backup',()=>download('export'))),
+        label('Backup password',pass),muted(pass.disabled?'Encryption requires HTTPS. Downloads are unencrypted.':'Leave blank for an unencrypted file. Use the same password to restore.')),
+      panel(title('Restore a backup'),muted('Use a trusted .ch9 or .ch9.enc file. Storage paths and router settings stay unchanged.'),
+        row(file,action('Verify and preview',upload),x.rollback?action('Undo last restore',()=>restore('undo','')):null),preview),
+      panel(title('Power and collection'),fields([['Active profile',h.power||'Pending'],['Battery',h.battery>=0?h.battery+'% · '+h.charging:'No telemetry'],['Polling',h.poll+' s'],['Checkpoint',h.checkpoint+' min']]),
+        e('div','row filters',label('Power mode',power),label('Custom poll (s)',poll),label('Custom checkpoint (min)',flush),label('Idle poll (s)',idle)),
+        muted('Automatic uses balanced timing when plugged in or telemetry is unavailable. On battery it polls every 30 seconds, or 60 below 20%. Idle polling starts after five empty minutes. Set 0 to disable. Longer intervals can miss brief connections.')),
+      panel(title('Storage and retention'),fields([['Storage',h.storage],['Reclaimable',x.reclaim+' KiB'],['Archived totals',x.summaries],['Last checkpoint',stamp(h.last_sync)]]),
+        e('div','row filters',label('Keep detailed sessions',detail),label('USB backup rotation',schedule),policy),
+        muted('Older sessions become daily totals by end date, then monthly after a year. Archives are separate from overview charts and expire with history retention. USB rotation requires USB storage and writes unencrypted files.'),
+        row(action('Compact database',async()=>{await manage('compact');return 'Compaction completed.';}),
+          action('Export summaries',async()=>{
+            const data=rows(await manage('archive'));
+            if(!data.length)return 'No summaries yet.';
+            save('archive.csv',['mac,period,seconds,count',...data.map(r=>[r.mac,r.period,r.seconds,r.count].map(csvCell).join(','))].join('\n'));
+            return data.length===1001?'First 1,001 summaries exported.':'Summaries exported.';
+          }))),
+      panel(title('Storage location'),fields([['Limit used',Math.ceil(h.used_kb/(h.max_mb*1024)*100)+'%'],['USB rotation',['No result yet','OK','Failed'][x.scheduled||0]],['Estimated time to limit',h.days_left>=0?h.days_left+' days':'Measuring growth']]),
+        e('div','row filters',label('Destination',target),label('Size limit (MiB)',limit),label('Free reserve (KiB)',reserve),migrate),
+        muted('Changing location copies history to an empty destination and leaves the old database in place. RAM is volatile. Use a trusted USB drive.')),
+      panel(title('Diagnostics'),fields([['Unexpected restarts',h.restarts||0],['Skipped checkpoints',h.skipped||0],['Checkpoint failures',h.failures||0],['Unmonitored since start',Math.max(0,h.elapsed-h.monitored)+' s']]),
+        action('Download redacted report',()=>{save('diagnostics.json',JSON.stringify({version:historyVersion,backend:info.backend,health:h,storage:x},null,2));return 'Report excludes client identities and addresses.';})));
+  }
   function drawSettings(){
     const h=health;
     const days=select([30,90,365,730],retention,()=>{editing=true;});
@@ -578,7 +708,7 @@ function mountHistory(root,request) {
   refresh();
   const timer=setInterval(()=>{
     if(!root.isConnected){destroy();return;}
-    if(!document.hidden&&!editing&&!loading)refresh();
+    if(tab!=='Backup & recovery'&&!document.hidden&&!editing&&!loading)refresh();
   },30000);
   const ticker=setInterval(()=>{
     if(!root.isConnected){destroy();return;}

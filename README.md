@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.8.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.9.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -38,11 +38,11 @@ After an upgrade or collector restart, an open session can resume on the same bo
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.8.0-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.9.0-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.8.0 -m "Client History 0.8.0"
-git push origin v0.8.0
+git tag -a v0.9.0 -m "Client History 0.9.0"
+git push origin v0.9.0
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -58,7 +58,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.8.0.tar.gz -C ch-probe
+tar xzf client-history-probe-0.9.0.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -80,14 +80,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.8.0-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.9.0-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.8.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.9.0-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
@@ -127,10 +127,23 @@ uci commit client_history
 | storage | internal | internal, usb or ram |
 | mount | /mnt/sda1 | Exact mounted filesystem below /mnt, used only in usb mode |
 
-Internal storage uses /etc/client-history/history.db. USB uses the client-history directory below the selected mount. A missing mount prevents startup or pauses persistence. RAM mode is volatile. Each mode has separate history. To move an existing history, stop the service first and copy the verified persistent database into an empty destination before switching. Changing mode preserves a prior RAM copy in /tmp until reboot. The internal database is included in sysupgrade backups. Uninstallation leaves persistent history in place.
+Internal storage uses /etc/client-history/history.db. USB uses the client-history directory below the selected mount. A missing mount pauses persistence. A cold start without USB collects into temporary RAM. Export those records before reconnecting and restarting the service. The old disk history takes priority. RAM mode is volatile. Each mode has separate history. To move an existing history, stop the service first and copy the verified persistent database into an empty destination before switching. Changing mode preserves a prior RAM copy in /tmp until reboot. The internal database is included in sysupgrade backups. Uninstallation leaves persistent history in place.
 
 The service validates the database at startup. A pre-upgrade backup and periodic rotation keep up to two verified generations alongside history.db. Allow room for the active database, two backups, staging and journal files. If the primary fails verification, recovery tries previous.db then older.db and quarantines the damaged file. Without a verified backup the service stops. Investigate recovery and free space before deleting any files. The size limit never silently discards history. Increase the configured limit before upgrading a larger database. Low space, size limits and import errors appear in the dashboard. For diagnostics run `cat /tmp/client-history/health` and `logread -e client-history`.
 
 ## Tests
 
 CI runs browser tests against the packaged SDK4 and LuCI adapters with simulated RPC data, including filtering, aliases, mobile layout, exports and session errors. Unit tests cover timezones, daylight saving transitions, cross-midnight sessions and heatmap counts. CI runs collector fixtures against two pinned ucode revisions. SQLite tests exercise schema upgrades, RAM buffering, unchanged checkpoints, disconnect grace, roaming, backup rotation, corruption recovery, limits and missing mounts. A daemon test uses mock router I/O with the real SQLite CLI, RPC queries and shutdown flush. Node and Lua tests cover SDK4 requests, session errors and input validation. Package tests extract and compare both payloads and check APK metadata and SDK4 menu hooks. These checks cannot establish live radio behavior, firmware login compatibility or actual flash endurance.
+
+## Upgrade and recovery checklist for 0.9.0
+
+1. On either dashboard open **Backup & recovery**. Check database integrity, storage status, free space and the reported system backup list. The package registers both the internal database and UCI configuration with keep.d. A positive result checks the current sysupgrade list only. Vendor updaters and resets can discard both. Check that your firmware has room for the backup.
+2. Choose **Prepare for upgrade**. This checkpoints persistent history and downloads a compressed logical snapshot. RAM mode only downloads. If a checkpoint fails, use Download backup. Save the file outside the router and verify it using Verify and preview before flashing. Do not restore during this check. Back up router settings separately.
+3. Enable Keep Settings where supported. Reinstall the compatible IPK or APK after flashing if needed. The installer registers the GL menu on supported SDK4 installations. Check devices, last poll, storage and aliases before deciding whether to restore.
+4. Upload a trusted backup, preview it, choose the records to replace and confirm. Restoring history closes imported open sessions at last sighting. Undo swaps with one verified pre-restore copy. Internal storage paths, UCI limits, credentials and firmware are excluded from portable backups. The configuration scope includes retention, polling, power and scheduling policy. If the service cannot start, preserve all database files and resolve the storage fault before using the dashboard.
+
+Files contain private client information. Downloads use a SHA-256 checksum on the compressed payload. A checksum detects corruption but cannot authenticate the sender. HTTPS enables optional AES-GCM encryption in the browser. Keep the password separately. USB rotations are unencrypted on the same drive and cannot protect against drive failure. Browser transfer is limited to 32 MiB compressed and staging to 64 MiB expanded or less depending on free RAM. Keep large databases separately with SQLite's online backup facility. Uploads never supply executable SQL. A fresh schema and fixed tables are used for validation.
+
+Automatic mode on new installs uses 15 s polling and 15 min checkpoints, 30 s and 30 min on discharge, and 60 s and 30 min below 20%. Unsupported telemetry uses balanced settings. Existing installations without a power setting retain custom UCI timing. Saving a dashboard policy overrides UCI timing. Performance uses 10 s and 5 min. Idle backoff starts after five empty minutes and can delay discovery. Battery savings depend on the router. No radio or modem settings change. A power loss can lose all activity since the last successful checkpoint.
+
+USB moves require a mounted directory directly under /mnt. Use only trusted storage. The service checks mount identity during operation and uses a volume UUID when block info supplies it. Export first and restart after remounting. The migration wizard skips nonempty destinations. A USB schedule uses seven daily slots or four weekly slots. Scheduling and summaries are deferred in automatic low battery mode. Summary retention is opt-in and irreversible. It assigns closed sessions to their local end date, then groups days older than a year by month within retention. The dashboard only charts detailed sessions. Export summaries separately for the latest 1,001 totals. Time-to-limit is a linear estimate after at least an hour of positive growth.

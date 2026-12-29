@@ -22,6 +22,7 @@ with sync_playwright() as p:
   Object.assign(sessions[0],{start:now-15,last_seen:now,ended:null,reason:null,moves:'1798433990 wlan1 → wlan0'});
   window.mock=async (f,a)=>{
     if(window.fail)throw Error('expired');
+    if(f==='manage')return a.op==='inspect'?{power:'auto',poll:15,flush:15,idle:120,detail:0,schedule:'off',preserved:1,integrity:1,backup:1,reclaim:0,summaries:0}:{ok:true};
     if(f==='set_profile'){const d=devs.find(d=>d.mac===a.mac);d.icon=a.icon;d.favourite=a.favourite;d.category=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));return {ok:true};}
     if(f==='set_alias'){const d=devs.find(d=>d.mac===a.mac);d.local_alias=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));d.name=d.local_alias||d.hostname;return {ok:true};}
     if(f==='device_history') return {rows:sessions.filter(r=>r.mac===a.mac)};
@@ -122,6 +123,11 @@ with sync_playwright() as p:
    assert len(records)==70 and 'start' in records[0]
   page.get_by_label('Session view').select_option('group')
   print(platform,d.value.suggested_filename,raw.value.suggested_filename)
+  click('Backup & recovery')
+  page.get_by_text('Database and configuration listed').wait_for()
+  page.get_by_label('Power mode').select_option('custom')
+  click('Save policy')
+  page.get_by_text('Saved. Power changes',exact=False).wait_for()
   click('Settings')
   page.locator('select').select_option('730')
   click('Apply')

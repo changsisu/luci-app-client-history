@@ -3,12 +3,19 @@ RUN=/tmp/client-history
 DB=$RUN/live.db
 fail(){ printf '{"rows":[],"error":"%s"}\n' "$1"; exit 0; }
 case "$1" in
- list) echo '{"history":{"start":0,"end":0},"devices":{},"observations":{"start":0,"end":0},"settings":{},"set_profile":{"mac":"","alias_hex":"","icon":"","favourite":0},"set_alias":{"mac":"","alias_hex":""},"device_history":{"mac":"","before":0},"set_settings":{"retention":0}}';;
+ list) echo '{"manage":{"op":"","arg":""},"history":{"start":0,"end":0},"devices":{},"observations":{"start":0,"end":0},"settings":{},"set_profile":{"mac":"","alias_hex":"","icon":"","favourite":0},"set_alias":{"mac":"","alias_hex":""},"device_history":{"mac":"","before":0},"set_settings":{"retention":0}}';;
  call)
   [ -f "$DB" ] || fail 'Database not initialized'
   NOW=$(date +%s)
   INPUT=$(cat)
   case "$2" in
+   manage)
+    op=$(printf '%s' "$INPUT" | jsonfilter -e '@.op')
+    arg=$(printf '%s' "$INPUT" | jsonfilter -e '@.arg')
+    case "$op" in ''|scheduled|*[!a-z]*) fail 'Invalid command';; esac
+    case "$arg" in *[!a-zA-Z0-9+,=/_-]*) fail 'Invalid argument';; esac
+    [ "${#arg}" -le 16500 ] || fail 'Oversized transfer'
+    exec sh /usr/lib/client-history/manage "$op" "$arg";;
    set_alias|set_profile|device_history)
     M=$(printf '%s' "$INPUT" | jsonfilter -e '@.mac' 2>/dev/null | tr 'a-f' 'A-F')
     case "$M" in *[!A-F0-9:]*) fail 'Invalid MAC';; esac

@@ -96,3 +96,8 @@
 .ch7 .bar-fill{width:70%;max-width:68px;background:var(--accent);border-radius:5px 5px 0 0}
 .ch7 .segments{max-height:175px;overflow:auto;font-variant-numeric:tabular-nums}
 .ch7 .segments .between{padding:8px 0;border-bottom:1px solid var(--edge)}
+.ch7 .maintenance .panel{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.ch7 .maintenance input,.ch7 .maintenance select{max-width:100%;min-width:0}
+.ch7 .maintenance .row,.ch7 .tabs{flex-wrap:wrap}
+.ch7 .maintenance .fields{overflow-wrap:anywhere}
+.ch7 [hidden]{display:none!important}

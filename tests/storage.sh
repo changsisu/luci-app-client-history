@@ -48,6 +48,6 @@ prepare start
 [ "$(cat "$DIR"/damaged-*.db)" = invalid ]
 if ( LIMIT=30; write_db "INSERT INTO aliases VALUES('fail',zeroblob(900000));" 2>/dev/null ); then exit 1; fi
 if ( free_kb() { echo 1; }; checkpoint ); then exit 1; fi
-if ( MODE=usb; MOUNT=/mnt/no-such-device; prepare start ); then exit 1; fi
+( MODE=usb; MOUNT=/mnt/no-such-device; DIR=$MOUNT/client-history; DISK=$DIR/history.db; RUN=$base/usb; DB=$RUN/live.db; prepare start; test -f "$RUN/detached"; if checkpoint; then exit 1; fi )
 ( MODE=ram; DIR=$RUN; prepare start; checkpoint; [ "$(sqlite3 "$DB" 'SELECT count(*) FROM sessions')" = 0 ] )
 echo 'PASS: upgrade, buffered changes, no-op sync, session replacement, recovery, limits, USB and RAM'

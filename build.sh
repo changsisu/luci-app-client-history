@@ -26,6 +26,8 @@ node --check "$root"/www/luci-static/resources/view/client-history/history.js
 node --check "$root"/usr/lib/client-history/gl-view.js
 node tests/view.js
 sh tests/storage.sh
+sh tests/power.sh
+sh -n files/usr/lib/client-history/manage
 python3 tests/service.py
 bash tests/tag.sh "v$upstream"
 if bash tests/tag.sh v999999.0.0 2>/dev/null || bash tests/tag.sh v1-invalid 2>/dev/null; then exit 1; fi

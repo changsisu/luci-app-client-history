@@ -1,0 +1,35 @@
+# No radio probing or changes to system sleep policy.
+power_plan() {
+ POWER=$PROFILE
+ BATTERY=-1
+ CHARGING=unknown
+ for supply in "${SUPPLIES:-/sys/class/power_supply}"/*; do
+  [ -r "$supply/type" ] || continue
+  read -r kind < "$supply/type" || continue
+  [ "$kind" = Battery ] && [ -r "$supply/capacity" ] && [ -r "$supply/status" ] || continue
+  read -r level < "$supply/capacity" || continue
+  case "$level" in ''|*[!0-9]*|????*) continue;; esac
+  [ "$level" -le 100 ] || continue
+  read -r state < "$supply/status" || continue
+  case "$state" in Charging|Full|Discharging) CHARGING=$state; BATTERY=$level; break;; esac
+ done
+ if [ "$POWER" = auto ]; then
+  POWER=balanced
+  if [ "$CHARGING" = Discharging ]; then
+   POWER=battery
+   if [ "$BATTERY" -lt 20 ]; then POWER=low; fi
+  fi
+ fi
+ case "$POWER" in
+  performance) POLL=10; FLUSH=5;;
+  balanced) POLL=15; FLUSH=15;;
+  battery) POLL=30; FLUSH=30;;
+  low) POLL=60; FLUSH=30;;
+  *) POLL=$CUSTOM; FLUSH=$MINUTES;;
+ esac
+ if [ "$POWER" != performance ] && [ "$EMPTY" -gt 0 ] && [ "$((NOW-EMPTY))" -ge 300 ] && [ "$IDLE" -gt "$POLL" ]; then
+  POLL=$IDLE
+ fi
+ GRACE=$BASE_GRACE
+ if [ "$GRACE" -gt 0 ] && [ "$GRACE" -lt "$POLL" ]; then GRACE=$POLL; fi
+}

@@ -188,4 +188,4 @@ print("UPDATE session_detail SET state=CASE WHEN ",coverage," THEN 'idle' ELSE '
 print("UPDATE sessions SET ended=last_seen,reason='disconnect grace elapsed' WHERE ended IS NULL AND id IN (SELECT sid FROM session_detail WHERE state='idle' AND missing<=",now-grace,");\n");
 print("UPDATE sessions SET ended=last_seen,reason='coverage lost' WHERE ended IS NULL AND last_seen<",now-3600," AND id IN (SELECT sid FROM session_detail WHERE state='unknown');\n");
 print('DELETE FROM wifi_events WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\n');
-print('DELETE FROM sessions WHERE ended IS NOT NULL AND ended<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nDELETE FROM observations WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nCOMMIT;\n');
+print('DELETE FROM sessions WHERE NOT EXISTS(SELECT 1 FROM policy WHERE detail>0) AND ended IS NOT NULL AND ended<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nDELETE FROM observations WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nCOMMIT;\n');

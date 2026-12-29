@@ -11,7 +11,7 @@ for (let line in split(raw, '\n')) {
  if (!m || !months[m[1]]) continue;
  let t = timelocal({year:+m[6],mon:months[m[1]],mday:+m[2],hour:+m[3],min:+m[4],sec:+m[5],isdst:-1});
  if (!t || t<1704067200 || t>now) continue;
- print('INSERT OR IGNORE INTO devices(mac,name,ip,iface,native_time,known_since) SELECT ',q(uc(m[9])),',\'\',\'\',',q(m[7]),',0,',t,' WHERE ',t,'>=',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\n');
- print('INSERT OR IGNORE INTO wifi_events SELECT ',q(uc(m[9])),',',t,',',q(m[7]),',',q(m[8]),' WHERE ',t,'>=',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\n');
+ print('INSERT OR IGNORE INTO devices(mac,name,ip,iface,native_time,known_since) SELECT ',q(uc(m[9])),',\'\',\'\',',q(m[7]),',0,',t,' WHERE ',t,'>=',now,'-(SELECT min(retention,coalesce((SELECT detail FROM policy WHERE detail>0),retention))*86400 FROM settings WHERE id=1);\n');
+ print('INSERT OR IGNORE INTO wifi_events SELECT ',q(uc(m[9])),',',t,',',q(m[7]),',',q(m[8]),' WHERE ',t,'>=',now,'-(SELECT min(retention,coalesce((SELECT detail FROM policy WHERE detail>0),retention))*86400 FROM settings WHERE id=1);\n');
 }
 print('COMMIT;\n');

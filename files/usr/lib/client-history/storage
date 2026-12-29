@@ -29,8 +29,21 @@ case "$MODE" in
  *) echo 'Invalid storage mode' >&2; exit 1;;
 esac
 DISK=$DIR/history.db
+mount_id() { awk -v path="$MOUNT" '$5==path {print $1;exit}' /proc/self/mountinfo; }
+volume_id() {
+ dev=$(awk -v path="$MOUNT" '$2==path{print $1;exit}' /proc/mounts)
+ [ -n "$dev" ] || return 1
+ block info "$dev" 2>/dev/null | sed -n 's/.* UUID="\([a-zA-Z0-9-]*\)".*/\1/p' | head -1
+}
 mounted() {
- [ "$MODE" != usb ] || awk -v path="$MOUNT" '$2==path{found=1} END{exit !found}' /proc/mounts
+ [ "$MODE" = usb ] || return 0
+ current_id=$(mount_id)
+ [ -n "$current_id" ] && [ "${MOUNT_ID:-$current_id}" = "$current_id" ] || return 1
+ if [ -z "${MOUNT_ID:-}" ]; then
+  expected=$(config uuid '')
+  [ -z "$expected" ] || [ "$expected" = none ] || [ "$(volume_id)" = "$expected" ] || return 1
+  MOUNT_ID=$current_id
+ fi
 }
 free_kb() { df -Pk "$1" | awk 'END{print $4+0}'; }
 size_kb() { if [ -f "$1" ]; then echo $(( ($(wc -c < "$1")+1023)/1024 )); else echo 0; fi; }
@@ -69,12 +82,32 @@ recover() {
  return 1
 }
 prepare() {
- mounted || return 1
+ [ ! -L "$RUN" ] || return 1
+ if mounted && [ -s "$DISK" ]; then
+  ver=$(sqlite3 -readonly "$DISK" "PRAGMA user_version;" 2>/dev/null || echo 0)
+  [ "${ver:-0}" -le 9 ] || return 1
+ fi
+ if ! mounted; then
+  [ "$MODE" = usb ] || return 1
+  [ "$1" != upgrade ] || return 0
+  mkdir -p "$RUN" || return 1
+  if [ "$(cat "$RUN/origin" 2>/dev/null)" != "$DIR" ]; then
+   [ ! -e "$DB" ] || return 1
+   touch "$RUN/detached"
+  fi
+  sqlite3 -bail "$DB" < "$LIB/schema.sql" || return 1
+  echo "$DIR" > "$RUN/origin"
+  LIMIT=$((MAX*256)); export LIMIT DB; return 0
+ fi
  [ ! -L "$RUN" ] && [ ! -L "$DIR" ] || return 1
  mkdir -p "$RUN" "$DIR" && chmod 700 "$RUN" "$DIR" || return 1
+ if [ -f "$RUN/detached" ] && [ "$MODE" = usb ]; then
+  mv "$DB" "$RUN/detached-$(date +%s).db" || return 1
+  rm -f "$RUN/detached" "$RUN/origin"
+ fi
  if [ -f "$RUN/origin" ] && [ "$(cat "$RUN/origin")" != "$DIR" ]; then
   if [ -f "$DB" ]; then mv "$DB" "$RUN/switched-$(date +%s)-$$.db" || return 1; fi
-  rm -f "$RUN/synced" "$RUN/health" "$RUN/recovery"
+  rm -f "$RUN/detached" "$RUN/synced" "$RUN/health" "$RUN/recovery"
  fi
  if [ "$MODE" = ram ]; then
   [ ! -e "$DB" ] || valid "$DB" || return 1
@@ -98,6 +131,7 @@ prepare() {
  fi
  sqlite3 -bail "$DB" < "$LIB/schema.sql" || return 1
  echo "$DIR" > "$RUN/origin"
+ echo "${MOUNT_ID:-}" > "$RUN/mount-id"
  echo "$POLL" > "$RUN/poll"
  PAGE=$(sqlite3 "$DB" 'PRAGMA page_size;') || return 1
  LIMIT=$((MAX*1048576/PAGE))
@@ -107,15 +141,17 @@ write_db() {
  sql_batch "$DB" "$@"
 }
 checkpoint() {
+ [ ! -f "$RUN/detached" ] || return 1
  [ "$MODE" != ram ] || return 0
  mounted && [ -s "$DISK" ] || return 1
+ [ ! -L "$DIR" ] && [ ! -L "$DISK" ] || return 1
  space "$DIR" "$(size_kb "$DB")" || return 1
  valid "$DB" || return 1
  # One read snapshot of RAM. Apply changed rows only. Close old sessions
  # before inserting replacements to respect the unique open-session index.
  {
   echo "ATTACH DATABASE '$DB' AS live; BEGIN IMMEDIATE;"
-  for pair in sessions:id devices:mac settings:id aliases:mac local_aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid session_changes:sid,seen profiles:mac; do
+  for pair in sessions:id devices:mac settings:id aliases:mac local_aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid session_changes:sid,seen profiles:mac policy:id archive:mac,period; do
    table=${pair%:*}; key=${pair#*:}
    echo "DELETE FROM main.$table WHERE ($key) NOT IN (SELECT $key FROM live.$table);"
    if [ "$table" = sessions ]; then

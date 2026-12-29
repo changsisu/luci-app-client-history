@@ -1,0 +1,195 @@
+#!/bin/sh
+# Admin-only RPC. One bounded transfer per router. No caller-selected paths.
+. /usr/lib/client-history/storage
+fail() { printf '{"error":"%s"}\n' "$1"; exit 0; }
+ok() { echo '{"ok":true}'; }
+MOUNT_ID=$(cat "$RUN/mount-id" 2>/dev/null)
+OP=$1
+ARG=$2
+LIMIT=$((MAX*1048576/$(sqlite3 -readonly "$DB" 'PRAGMA page_size;')))
+HISTORY="devices sessions session_detail session_changes observations wifi_events aliases archive"
+PROFILES="profiles local_aliases"
+CONFIG="settings policy"
+ALL="$HISTORY $PROFILES $CONFIG"
+B=$RUN/transfer
+mkdir "$RUN/admin.lock" 2>/dev/null || fail 'Another operation is running'
+trap 'rm -f "$B/data.gz" "$B/source"; rmdir "$RUN/admin.lock"' EXIT
+[ ! -L "$B" ] && mkdir -p "$B" || fail 'Storage error'
+token() { cut -c1-8 /proc/sys/kernel/random/uuid; }
+digest() { sha256sum "$1" | cut -d' ' -f1; }
+bundle() {
+ space "$RUN" "$(( $(size_kb "$DB")*6+512 ))" || return 1
+ rm -f "$B/out" "$B/source"
+ {
+  echo '.timeout 3000'
+  echo 'BEGIN;'
+  for table in $ALL; do
+   echo ".print !$table"
+   echo "SELECT * FROM $table;"
+  done
+  echo 'COMMIT;'
+  echo '.print !end'
+ } | sqlite3 -batch -json -readonly -bail "$DB" > "$B/source" || return 1
+ [ "$(tail -n1 "$B/source")" = '!end' ] || return 1
+ fw=$(head -c64 /etc/openwrt_version 2>/dev/null | tr -cd 'a-zA-Z0-9._-')
+ gzip -c "$B/source" > "$B/data.gz" || return 1
+ rm -f "$B/source"
+ hash=$(digest "$B/data.gz")
+ [ "${#hash}" = 64 ] || return 1
+ printf 'CH9 %s %s %s %s\n' "$hash" "$(date +%s)" "${fw:-unknown}" '0.9.0' > "$B/out" &&
+ cat "$B/data.gz" >> "$B/out" && rm "$B/data.gz"
+}
+preview() {
+ read -r magic hash when fw version < "$B/in"
+ [ "$magic" = CH9 ] && [ "$version" = 0.9.0 ] || return 1
+ case "$when" in ''|*[!0-9]*|???????????*) return 1;; esac
+ case "$fw" in ''|*[!a-zA-Z0-9._-]*) return 1;; esac
+ tail -n +2 "$B/in" > "$B/data.gz" || return 1
+ [ "${#hash}" = 64 ] && [ "$(digest "$B/data.gz")" = "$hash" ] || return 1
+ budget=$(($(free_kb "$RUN")-RESERVE-2*MAX*1024))
+ [ "$budget" -gt 128 ] || return 1
+ [ "$budget" -le 65536 ] || budget=65536
+ (ulimit -f "$((budget/2))" && gzip -dc "$B/data.gz" > "$B/source") || return 1
+ rm -f "$B/stage" "$B/stage-journal"
+ sqlite3 -bail "$B/stage" < "$LIB/schema.sql" || return 1
+ result=$({ echo "PRAGMA max_page_count=$LIMIT;"; ucode "$LIB/transfer.uc" parse "$B/source"; } | sqlite3 -batch -list -noheader -bail "$B/stage") || return 1
+ [ "$(echo "$result" | tail -1)" = verified ] && valid "$B/stage" || return 1
+ [ "$(sqlite3 "$B/stage" 'SELECT retention FROM settings WHERE retention IN (30,90,365,730) AND NOT EXISTS(SELECT 1 FROM sessions WHERE start>last_seen);')" ] || return 1
+ rm -f "$B/source" "$B/data.gz" "$B/in"
+ token > "$B/confirmed"
+ sqlite3 -json "$B/stage" "SELECT '$version' version,'$fw' firmware,$when created,'$(cat "$B/confirmed")' ticket,(SELECT count(*) FROM devices) devices,(SELECT count(*) FROM sessions) sessions,(SELECT count(*) FROM profiles) profiles,retention FROM settings;" | sed 's/^\[//;s/\]$//'
+}
+case "$OP" in
+ drives)
+  printf '{"drives":['
+  awk '$5 ~ /^\/mnt\/[a-zA-Z0-9_-]+$/ {printf "%s\"%s\"",sep,substr($5,6);sep=","}' /proc/self/mountinfo
+  current=$(echo "${MOUNT##*/}" | tr -cd 'a-zA-Z0-9_-')
+  printf '],"limit":%s,"reserve":%s,"current":"%s"}\n' "$MAX" "$RESERVE" "$current";;
+ storage)
+  echo "$ARG" | grep -Eq '^(internal|ram|usb),[a-zA-Z0-9_-]*,[1-9][0-9]{0,3},[1-9][0-9]{0,4}$' || fail 'Invalid storage request'
+  IFS=, read -r target drive max reserve <<END
+$ARG
+END
+  [ "$max" -le 1024 ] && [ "$reserve" -ge 512 ] && [ "$reserve" -le 65536 ] && [ "$(size_kb "$DB")" -le "$((max*1024))" ] || fail 'Invalid limits or database too large'
+  [ ! -f "$RUN/detached" ] && mounted && checkpoint || fail 'Existing storage unavailable'
+  origin=$DIR; uuid=''
+  case "$target" in
+   internal) dest=$INTERNAL;;
+   ram) dest=$RUN;;
+   usb)
+    [ -n "$drive" ] || fail 'Choose a mounted drive'
+    MOUNT=/mnt/$drive
+    MOUNT_ID=$(mount_id)
+    [ -n "$MOUNT_ID" ] || fail 'Drive missing'
+    uuid=$(volume_id)
+    dest=$MOUNT/client-history;;
+  esac
+  MODE=$target
+  RESERVE=$reserve
+  if [ "$dest" != "$origin" ] && [ "$target" != ram ]; then
+   mounted && [ ! -L "$dest" ] && mkdir -p "$dest" && [ -z "$(ls -A "$dest")" ] || fail 'Destination must be empty and mounted'
+   space "$dest" "$((4*$(size_kb "$DB")+256))" && copy_db "$DB" "$dest/history.db" || fail 'Migration copy failed'
+  fi
+  if ! (uci -q set "client_history.main.storage=$target" &&
+        uci -q set "client_history.main.mount=$MOUNT" &&
+        uci -q set "client_history.main.uuid=${uuid:-none}" &&
+        uci -q set "client_history.main.max_mb=$max" &&
+        uci -q set "client_history.main.reserve_kb=$reserve" &&
+        uci commit client_history); then
+    uci revert client_history; fail 'Configuration update failed'
+  fi
+  echo "$dest" > "$RUN/origin"
+  /etc/init.d/client-history restart >/dev/null 2>&1 || fail 'Restart failed. Check the collector.'
+  ok;;
+ inspect)
+  scheduled=0
+  if [ -s "$RUN/schedule-status" ]; then
+   if grep -q '"ok":true' "$RUN/schedule-status"; then scheduled=1; else scheduled=2; fi
+  fi
+  keep=0
+  if command -v sysupgrade >/dev/null && sysupgrade -l > "$B/keep" 2>/dev/null &&
+   grep -qxE '/?etc/config/client_history' "$B/keep" && grep -qxE '/?etc/client-history/history.db' "$B/keep" && [ "$MODE" = internal ]; then keep=1; fi
+  integrity=0; valid "$DB" && integrity=1
+  backup=0; mounted && valid "$DIR/previous.db" && backup=1
+  rollback=0; mounted && valid "$DIR/before-restore.db" && rollback=1
+  default=$(config power custom)
+  case "$default" in auto|balanced|battery|performance) idle=120;; *) default=custom; idle=0;; esac
+  sqlite3 -json "$DB" "SELECT $scheduled scheduled,$keep preserved,$integrity integrity,$backup backup,$rollback rollback,
+   coalesce(power,'$default') power,coalesce(poll,$POLL) poll,coalesce(flush,$FLUSH) flush,coalesce(idle,$idle) idle,coalesce(detail,0) detail,coalesce(schedule,'off') schedule,
+   (SELECT count(*) FROM archive) summaries,(SELECT page_size*freelist_count/1024 FROM pragma_page_size,pragma_freelist_count) reclaim FROM settings LEFT JOIN policy USING(id);" | sed 's/^\[//;s/\]$//';;
+ policy)
+  echo "$ARG" | grep -Eq '^(custom|auto|performance|balanced|battery),[0-9]{1,2},[0-9]{1,2},[0-9]{1,3},(0|30|90),(off|daily|weekly)$' || fail 'Invalid policy'
+  IFS=, read -r p n m i d s <<END
+$ARG
+END
+  write_db "REPLACE INTO policy VALUES(1,'$p',$n,$m,$i,$d,'$s');" || fail 'Check the interval limits'
+  touch "$RUN/dirty"; ok;;
+ archive)
+  echo '{"rows":'
+  rows=$(sqlite3 -json "$DB" 'SELECT * FROM archive ORDER BY period DESC,mac LIMIT 1001;')
+  echo "${rows:-[]}"; echo '}';;
+ compact)
+  space "$RUN" "$((2*$(size_kb "$DB")))" && write_db 'VACUUM;' || fail 'Insufficient space or collector busy'
+  if [ "$MODE" != ram ]; then
+   checkpoint && space "$DIR" "$((2*$(size_kb "$DISK")))" && sqlite3 -bail "$DISK" 'VACUUM;' || fail 'Persistent compaction failed'
+  fi
+  ok;;
+ scheduled)
+  case "$ARG" in daily) slot=d$(date +%w);; weekly) slot=w$(( $(date +%s)/604800%4 ));; *) fail 'Invalid schedule';; esac
+  [ "$MODE" = usb ] && mounted && [ ! -f "$RUN/detached" ] || fail 'Scheduled copies require mounted USB storage'
+  dest=$DIR/$slot.ch9
+  if [ "$ARG" = weekly ] && [ -f "$dest" ]; then
+   last=$(date -r "$dest" +%s 2>/dev/null || echo 0)
+   if [ "$((last/604800))" = "$(($(date +%s)/604800))" ]; then ok; exit; fi
+  fi
+  B=$RUN/rotation
+  mkdir -p "$B" || fail 'No workspace' 
+  if [ -f "$dest" ] && [ "$(date -r "$dest" +%Y%m%d)" = "$(date +%Y%m%d)" ]; then ok; exit; fi
+  bundle && mounted && space "$DIR" "$(size_kb "$B/out")" && [ ! -L "$dest.new" ] && cp "$B/out" "$dest.new" && mv -f "$dest.new" "$dest" || fail 'Scheduled copy failed'
+  rm -f "$B/out"; ok;;
+ prepare|export)
+  valid "$DB" || fail 'Database integrity failed'
+  if [ "$OP" = prepare ] && [ "$MODE" != ram ]; then checkpoint && valid "$DISK" || fail 'Checkpoint failed. Download a backup instead'; fi
+  bundle || fail 'Backup failed. Check free RAM'
+  token > "$B/ticket"
+  printf '{"ticket":"%s","bytes":%s}\n' "$(cat "$B/ticket")" "$(wc -c < "$B/out")";;
+ get|put)
+  ticket=${ARG%%,*}; rest=${ARG#*,}; offset=${rest%%,*}
+  case "$offset" in ''|*[!0-9]*|?????????*) fail 'Bad offset';; esac
+  [ -n "$ticket" ] && [ "$ticket" = "$(cat "$B/ticket")" ] || fail 'Transfer expired'
+  if [ "$OP" = get ]; then
+   data=$(ucode "$LIB/transfer.uc" get "$B/out" "$offset") && [ -n "$data" ] || fail 'Read failed'
+   if [ "$((offset+12288))" -ge "$(wc -c < "$B/out")" ]; then rm -f "$B/out"; fi
+   printf '{"data":"%s"}\n' "$data"
+  else
+   [ "$(wc -c < "$B/in")" = "$offset" ] && [ "$offset" -lt 33554432 ] && space "$RUN" 32 &&
+    ucode "$LIB/transfer.uc" put "$B/in" "${rest#*,}" || fail 'Upload failed'
+   ok
+  fi;;
+ begin)
+  rm -f "$B/confirmed" "$B/stage" "$B/out"
+  : > "$B/in"; token > "$B/ticket"
+  printf '{"ticket":"%s"}\n' "$(cat "$B/ticket")";;
+ preview)
+  [ -n "$ARG" ] && [ "$ARG" = "$(cat "$B/ticket")" ] && preview || fail 'Invalid backup, checksum mismatch or insufficient RAM';;
+ restore|undo)
+  if [ "$OP" = undo ]; then
+   mounted && copy_db "$DIR/before-restore.db" "$B/stage" || fail 'No rollback copy'
+   tables=$ALL
+  else
+   [ -s "$B/confirmed" ] && [ "${ARG%,*}" = "$(cat "$B/confirmed")" ] || fail 'Preview expired'
+   case "${ARG##*,}" in full) tables=$ALL;; history) tables=$HISTORY;; profiles) tables=$PROFILES;; config) tables=$CONFIG;; *) fail 'Invalid selection';; esac
+  fi
+  valid "$B/stage" && mounted && [ ! -f "$RUN/detached" ] && copy_db "$DB" "$DIR/before-restore.db" || fail 'Cannot create rollback copy'
+  rm -f "$B/confirmed"
+  {
+   echo "ATTACH '$B/stage' AS src; BEGIN IMMEDIATE;"
+   for t in $tables; do echo "DELETE FROM main.$t; INSERT INTO main.$t SELECT * FROM src.$t;"; done
+   case " $tables " in *' sessions '*) echo "DELETE FROM association; UPDATE sessions SET ended=last_seen,reason='backup restored' WHERE ended IS NULL;";; esac
+   echo 'COMMIT;'
+  } | write_db || fail 'Restore rejected'
+  touch "$RUN/dirty"; rm -f "$B/stage"
+  checkpoint || fail 'Restored to RAM. Persistent checkpoint failed'
+  ok;;
+ *) fail 'Unsupported action';;
+esac

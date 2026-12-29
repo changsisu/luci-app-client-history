@@ -1,3 +1,11 @@
+# 0.9.0
+
+- Add Backup & recovery to both GL.iNet and LuCI. Check the firmware backup list, flush persistent storage and download a portable backup before flashing.
+- Add compressed logical backups, optional password encryption in secure browser contexts, staged verification, selective restore and rollback. Use only trusted backups.
+- Add storage migration to empty destinations, USB rotation, optional daily and monthly summaries, compaction and diagnostics.
+- Add automatic, battery, balanced, performance and custom power settings. Automatic uses standard Linux power supply telemetry when available.
+- Keep an off-router backup. Firmware may remove the app even with settings preserved. Reinstall the matching package after flashing. Battery behavior and firmware preservation require on-device validation.
+
 # 0.8.0
 
 - Add offline IEEE manufacturer lookup, device icons, groups, favourite pinning and 24-hour new-device labels to LuCI and GL.iNet. Aliases remain editable on the device page.

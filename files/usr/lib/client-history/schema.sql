@@ -25,3 +25,14 @@ CREATE TRIGGER IF NOT EXISTS expire_changes AFTER DELETE ON sessions
 -- Live station data is refreshed per poll and excluded from flash checkpoints.
 CREATE TABLE IF NOT EXISTS association(mac TEXT PRIMARY KEY,since INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS profiles(mac TEXT PRIMARY KEY, icon TEXT NOT NULL, category TEXT NOT NULL, favourite INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS policy(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ power TEXT NOT NULL CHECK(power IN ('auto','performance','balanced','battery','custom')),
+ poll INTEGER NOT NULL CHECK(poll BETWEEN 5 AND 60),
+ flush INTEGER NOT NULL CHECK(flush BETWEEN 5 AND 60),
+ idle INTEGER NOT NULL CHECK(idle BETWEEN 0 AND 120),
+ detail INTEGER NOT NULL CHECK(detail IN (0,30,90)),
+ schedule TEXT NOT NULL CHECK(schedule IN ('off','daily','weekly'))
+);
+CREATE TABLE IF NOT EXISTS archive(mac TEXT NOT NULL,period TEXT NOT NULL,seconds INTEGER NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(mac,period));
+PRAGMA user_version=9;

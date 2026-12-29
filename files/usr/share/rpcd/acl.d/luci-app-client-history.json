@@ -16,7 +16,7 @@
       "ubus": {
         "client-history": [
           "set_settings",
-          "set_alias","set_profile"
+          "set_alias","set_profile","manage"
         ]
       }
     }
