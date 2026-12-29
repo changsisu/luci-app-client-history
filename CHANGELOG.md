@@ -1,3 +1,10 @@
+# 0.7.4
+
+- Show one live total duration per device, counting overlaps once and excluding gaps between sessions. Keep current Wi-Fi association time in device details.
+- Move first and last timestamps into expanded history. Use six columns on desktop and labelled cards on smaller screens.
+- Sort grouped devices by duration, name, session count or status in either direction.
+- Export the selected view as device totals in seconds or individual session records.
+
 # 0.7.3
 
 - Group sessions by device by default in LuCI and GL.iNet. Expand the count for original records or switch to individual sessions. Current status and past outcomes are separate.

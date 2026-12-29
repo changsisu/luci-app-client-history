@@ -1,5 +1,5 @@
 """Smoke test both compiled interfaces with simulated platform RPCs."""
-import os, shutil, sys
+import csv, os, shutil, sys
 from pathlib import Path
 root=Path(sys.argv[1])
 vue=sys.argv[2]
@@ -41,7 +41,21 @@ with sync_playwright() as p:
   assert page.locator('.tile').count()==168
   assert page.locator('tbody tr').count()==6
   assert page.locator('h2 .tag').inner_text().startswith('v')
-  assert page.get_by_text('Wi-Fi association',exact=True).count()
+  assert not page.get_by_text('Wi-Fi association',exact=True).count()
+  assert page.locator('.summary-row').first.locator('td').count()==6
+  sort=page.get_by_label('Sort devices by')
+  sort.select_option('device')
+  assert page.locator('.summary-row').first.get_by_text('Kitchen speaker').count()
+  click('↑ Ascending')
+  assert page.locator('.summary-row').first.get_by_text('Test phone').count()
+  sort.select_option('status')
+  assert page.locator('.summary-row').first.get_by_text('offline').count()
+  sort.select_option('count')
+  sort.select_option('duration')
+  live=page.locator('.summary-row').filter(has_text='Office laptop').locator('.total-time')
+  before=live.inner_text()
+  page.wait_for_function('v=>Array.from(document.querySelectorAll(".summary-row")).some(r=>r.innerText.includes("Office laptop") && r.querySelector(".total-time").innerText!==v)',arg=before)
+  assert page.evaluate("Array.from(document.querySelectorAll('.summary-row td')).every(c=>c.scrollWidth<=c.clientWidth+1)")
   click('Expand Office laptop sessions')
   assert page.locator('td.nested tbody tr').count()>1
   assert 'wlan1 → wlan0' in page.locator('td.nested').inner_text()
@@ -67,6 +81,7 @@ with sync_playwright() as p:
   click('Devices')
   assert page.locator('tbody tr').count()==1
   click('Office laptop')
+  page.get_by_text('Wi-Fi association',exact=True).wait_for()
   page.get_by_label('Local alias',exact=True).fill("Jo's 手机")
   click('Save alias')
   page.get_by_text('Alias saved.',exact=True).wait_for()
@@ -77,7 +92,17 @@ with sync_playwright() as p:
   click('Reset')
   click('Sessions')
   with page.expect_download() as d:click('Export CSV')
-  print(platform,d.value.suggested_filename)
+  with open(d.value.path()) as f:
+   totals=list(csv.DictReader(f))
+   assert len(totals)==6 and sum(int(r['sessions']) for r in totals)==70
+   assert all(int(r['duration_seconds'])>0 for r in totals)
+  page.get_by_label('Session view').select_option('rows')
+  with page.expect_download() as raw:click('Export CSV')
+  with open(raw.value.path()) as f:
+   records=list(csv.DictReader(f))
+   assert len(records)==70 and 'start' in records[0]
+  page.get_by_label('Session view').select_option('group')
+  print(platform,d.value.suggested_filename,raw.value.suggested_filename)
   click('Settings')
   page.locator('select').select_option('730')
   click('Apply')
@@ -86,6 +111,10 @@ with sync_playwright() as p:
   page.evaluate("()=>document.body.style.background='#171f29'")
   click('Overview')
   if os.getenv('PREVIEW'): page.screenshot(path=platform+'-mobile.png')
+  assert page.evaluate('document.documentElement.scrollWidth')<=370
+  assert page.locator('.groups').evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
+  click('Expand Office laptop sessions')
+  assert page.locator('td.nested').get_by_text('First in range',exact=False).count()
   assert page.evaluate('document.documentElement.scrollWidth')<=370
   page.evaluate('()=>window.fail=true')
   click('Refresh')

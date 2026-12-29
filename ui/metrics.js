@@ -113,8 +113,11 @@ function deviceGroups(rows,cal,selection) {
     g.rows.push(r);
   }
   for(const g of groups.values()){
+    g.liveEnd=g.latest.last_seen;
     g.rows.sort((a,b)=>b.start-a.start);
     for(const w of windows){
+      if(g.latest.ended==null && g.latest.state==='online' &&
+         g.latest.last_seen>=w.a && g.latest.last_seen<w.b)g.liveEnd=w.b;
       let cursor=w.a;
       for(let i=g.rows.length-1;i>=0;i--){
         const r=g.rows[i],a=Math.max(w.a,r.start),b=Math.min(w.b,r.last_seen);
@@ -126,4 +129,9 @@ function deviceGroups(rows,cal,selection) {
     }
   }
   return [...groups.values()].sort((a,b)=>b.last-a.last);
+}
+
+// Only extrapolate the open tail of the latest interval, within the selected window.
+function totalSeconds(group,now,fresh) {
+  return group.seconds+(fresh?Math.max(0,Math.min(now,group.liveEnd)-group.latest.last_seen):0);
 }

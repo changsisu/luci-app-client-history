@@ -1,8 +1,8 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups}=
+const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds}=
   new Function(fs.readFileSync('ui/metrics.js','utf8')+
-  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups};')();
+  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds};')();
 const c=routerClock('Asia/Singapore');
 assert.equal(c.stamp(1798434000),'2026-12-28 13:00:00');
 const ny=routerClock('America/New_York');
@@ -46,3 +46,9 @@ assert.equal(grouped73.length,2);
 assert.equal(grouped73[0].seconds,50);
 assert.equal(grouped73[0].rows.length,3);
 assert.equal(deviceGroups(periods,window73,4)[0].seconds,30);
+const active74=deviceGroups([...periods.slice(0,2),{mac:'a',start:70,last_seen:75,state:'online'}],window73,null)[0];
+assert.equal(totalSeconds(active74,78,true),38);
+assert.equal(totalSeconds(active74,100,true),50);
+assert.equal(totalSeconds(active74,78,false),35);
+assert.equal(totalSeconds(grouped73[0],100,true),50);
+console.log('PASS: live duration, overlap, gaps, selection bounds and stale data');

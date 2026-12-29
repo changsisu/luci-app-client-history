@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.7.3 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.7.4 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -16,7 +16,7 @@ Open **Applications → Client History** on compatible GL.iNet SDK4 firmware or 
 
 ## Session continuity
 
-Overview and Sessions default to one row per MAC address. Observed totals combine overlapping intervals once and exclude gaps between records. Selecting a heatmap cell or day clips the grouped total to that selection. Individual sessions and CSV retain full records. No old rows are merged or deleted by grouping.
+Overview and Sessions default to one row per MAC address. Duration totals combine overlapping intervals once and exclude gaps between records. Selecting a heatmap cell or day clips the grouped total to that selection. Use the sort controls to order groups by duration, device name, session count or status. Expand a count for first and last timestamps. Device details show the current Wi-Fi association separately. Live totals advance between fresh polls within the selected interval and return to recorded values when stale. Export CSV follows the active view. Grouped files contain one row per matching device with duration in seconds. Individual files retain full session records. No old rows are merged or deleted by grouping.
 
 Current duration uses Wi-Fi association age when reported by the router, otherwise the current observed session. It ticks between refreshes and stops on stale data. Association time can predate monitoring and resets on roaming. It does not backfill history.
 
@@ -26,11 +26,11 @@ After an upgrade or collector restart, an open session can resume on the same bo
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.7.3-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.7.4-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.7.3 -m "Client History 0.7.3"
-git push origin v0.7.3
+git tag -a v0.7.4 -m "Client History 0.7.4"
+git push origin v0.7.4
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -46,7 +46,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.7.3.tar.gz -C ch-probe
+tar xzf client-history-probe-0.7.4.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -68,14 +68,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.7.3-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.7.4-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.7.3-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.7.4-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.

@@ -7,6 +7,7 @@ function mountHistory(root,request) {
   const blank=()=>({q:'',ip:'',mac:'',link:'',state:''});
   const rows=r=>Array.isArray(r.rows)?r.rows:[];
   let grouped=true,received=0;
+  let sortKey='duration',descending=true;
   const openGroups=new Map();
   let clock,cal,info={},db=new Map(),sessions=[],events=[],retention=0,health={};
   let from,to,today,selection=null,page=0,tab='Overview',detail=null,aliasDraft='',past=[],cursor=[0];
@@ -114,6 +115,14 @@ function mountHistory(root,request) {
     const tr=(values,tag)=>e('tr','',values.map(v=>e(tag,'',v==null||v===''?'—':v)));
     const box=e('div','wrap',e('table','',e('thead','',tr(head,'th')),
       e('tbody','',items.slice(start,start+limit).flatMap(r=>{const line=tr(make(r),'td');return expand?[line,...expand(r)]:[line];}))));
+    if(expand){
+      box.classList.add('groups');
+      for(const line of box.querySelector('table').tBodies[0].rows){
+        if(line.cells.length===1)continue;
+        line.classList.add('summary-row');
+        Array.from(line.cells).forEach((cell,i)=>cell.dataset.label=head[i]);
+      }
+    }
     const result=e('div','',box);
     if(items.length>limit) {
       const prev=btn('Previous',()=>{if(local)local.change(-1);else{page--;draw();}}),next=btn('Next',()=>{if(local)local.change(1);else{page++;draw();}});
@@ -123,7 +132,7 @@ function mountHistory(root,request) {
     return result;
   }
   function exportRows(data,kind) {
-    const fields=['name','mac','ip','iface','state','start','last_seen','ended','reason','seen','source','rx','tx','first_observed','last_observed','moves'];
+    const fields=kind==='totals'?['name','mac','iface','ip','duration_seconds','sessions','state','first_in_range','last_in_range']:['name','mac','ip','iface','state','start','last_seen','ended','reason','seen','source','rx','tx','first_observed','last_observed','moves'];
     const lines=data.map(r=>fields.map(k=>csvCell(k==='name'?name(r):r[k])).join(','));
     const a=e('a');a.href=URL.createObjectURL(new Blob([[fields.join(',')].concat(lines).join('\r\n')],{type:'text/csv;charset=utf-8'}));
     a.download='client-history-'+kind+'-'+from+'-'+to+'.csv';document.body.append(a);a.click();a.remove();
@@ -162,21 +171,41 @@ function mountHistory(root,request) {
     const value=runningTime(d.associated_since||d.current_start,d.state);
     return value==='—'?value:e('div','',value,muted(d.associated_since?'Wi-Fi association':'Observed session'));
   }
+  function total(g){
+    const now=info.now+Math.floor((performance.now()-received)/1000);
+    return totalSeconds(g,now,!stale && current(g.mac).state==='online' &&
+      now-info.last_poll<=3*(health.poll||15));
+  }
+  function renderTotal(node){
+    const seconds=total(node.group);
+    node.textContent=span(seconds)+(seconds>=60?' '+pad(seconds%60)+'s':'');
+  }
+  function sortGroups(groups){
+    const read={duration:total,device:name,count:g=>g.rows.length,status:g=>current(g.mac).state}[sortKey];
+    const values=new Map(groups.map(g=>[g,read(g)]));
+    return groups.sort((a,b)=>{
+      const x=values.get(a),y=values.get(b);
+      const cmp=typeof x==='number'?x-y:String(x).localeCompare(y,undefined,{numeric:true,sensitivity:'base'});
+      return (descending?-cmp:cmp)||a.mac.localeCompare(b.mac);
+    });
+  }
   function groupTable(groups){
-    return table(['Device','Last connection','Last IP','First in range','Last in range','Observed total','Current duration','Sessions','Status now'],groups,g=>{
+    return table(['Device','Connection','IP address','Total duration','Sessions','Status'],groups,g=>{
       const d=current(g.mac),open=openGroups.has(g.mac);
       const toggle=btn((open?'▾ ':'▸ ')+g.rows.length,()=>{
         if(open)openGroups.delete(g.mac);else openGroups.set(g.mac,0);
         draw();
       },'link',(open?'Collapse ':'Expand ')+name(g)+' sessions');
       toggle.setAttribute('aria-expanded',String(open));
-      return [deviceLink(g),connection(g.latest.iface),g.latest.ip,stamp(g.first),stamp(g.last),
-        span(g.seconds),currentTime(d),toggle,badge(d.state)];
+      const duration=e('strong','total-time');
+      duration.group=g;
+      renderTotal(duration);
+      return [deviceLink(g),connection(g.latest.iface),g.latest.ip,duration,toggle,badge(d.state)];
     },40,g=>{
       if(!openGroups.has(g.mac))return [];
       const index=Math.min(openGroups.get(g.mac),Math.floor((g.rows.length-1)/40));
-      const cell=e('td','nested',sessionTable(g.rows,true,{index,change:delta=>{openGroups.set(g.mac,index+delta);draw();}}));
-      cell.colSpan=9;
+      const cell=e('td','nested',muted('First in range '+stamp(g.first)+' · Last in range '+stamp(g.last)),sessionTable(g.rows,true,{index,change:delta=>{openGroups.set(g.mac,index+delta);draw();}}));
+      cell.colSpan=6;
       return [e('tr','',cell)];
     });
   }
@@ -295,12 +324,26 @@ function mountHistory(root,request) {
     }
     const list=stats.selected;
     const picked=typeof selection==='number'?weekdays[Math.floor(selection/24)]+' '+pad(selection%24)+':00':selection;
-    const groups=grouped?deviceGroups(list,cal,selection):[];
+    const groups=grouped?sortGroups(deviceGroups(list,cal,selection)):[];
     const view=select([['group','Grouped by device'],['rows','Individual sessions']],grouped?'group':'rows',v=>{grouped=v==='group';page=0;draw();});
     view.setAttribute('aria-label','Session view');
-    const box=panel(between(row(title(grouped?'Devices · '+groups.length+' / '+list.length+' sessions':'Sessions · '+list.length),view,picked?btn(picked+' ×',()=>{selection=null;page=0;draw();},'chosen'):null),
-      btn('Export CSV',()=>exportRows(list,'sessions'),'primary')));
-    box.append(muted((grouped?'Observed totals exclude gaps. Expand a session count for full records.':'Full session times.')+' Wired activity is estimated. CSV includes individual sessions.'),grouped?groupTable(groups):sessionTable(list));
+    const options=row(view);
+    if(grouped){
+      const sort=select([['duration','Total duration'],['device','Device name'],['count','Session count'],['status','Status']],sortKey,v=>{
+        sortKey=v;descending=v==='duration'||v==='count';page=0;draw();
+      });
+      sort.setAttribute('aria-label','Sort devices by');
+      const direction=btn(descending?'↓ Descending':'↑ Ascending',()=>{descending=!descending;page=0;draw();});
+      options.append('Sort by',sort,direction);
+    }
+    const exportCSV=()=>grouped?exportRows(groups.map(g=>({
+      mac:g.mac,iface:g.latest.iface,ip:g.latest.ip,duration_seconds:total(g),
+      sessions:g.rows.length,state:current(g.mac).state,first_in_range:g.first,last_in_range:g.last
+    })),'totals'):exportRows(list,'sessions');
+    const box=panel(between(row(title(grouped?'Devices · '+groups.length+' / '+list.length+' sessions':'Sessions · '+list.length),
+      picked?btn(picked+' ×',()=>{selection=null;page=0;draw();},'chosen'):null),
+      btn('Export CSV',exportCSV,'primary')),options);
+    box.append(muted((grouped?'Expand a session count for dates and individual records. CSV exports device totals.':'CSV exports individual sessions.')+' Wired activity is estimated.'),grouped?groupTable(groups):sessionTable(list));
     if(tab==='Overview' && selection!==null){
       const split=body.querySelector('.split');
       if(typeof selection==='number')body.insertBefore(box,split);
@@ -434,7 +477,10 @@ function mountHistory(root,request) {
   },30000);
   const ticker=setInterval(()=>{
     if(!root.isConnected){destroy();return;}
-    if(!document.hidden)body.querySelectorAll('.running').forEach(tick);
+    if(!document.hidden){
+      body.querySelectorAll('.running').forEach(tick);
+      body.querySelectorAll('.total-time').forEach(renderTotal);
+    }
   },1000);
   function destroy(){disposed=true;clearInterval(ticker);clearInterval(timer);}
   return destroy;
