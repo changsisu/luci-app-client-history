@@ -10,6 +10,7 @@ if /etc/init.d/client-history running >/dev/null 2>&1; then
 fi
 . /usr/lib/client-history/storage
 prepare upgrade || { echo "Check storage, database integrity and configured limit"; exit 1; }
+touch "$RUN/upgrade"
 /etc/init.d/client-history enable
 /etc/init.d/client-history start
 /usr/lib/client-history/gl-menu install || echo "GL menu registration skipped. Check SDK4 files or use LuCI if installed." >&2

@@ -98,3 +98,32 @@ function csvCell(v) {
   if(/^\s*[=+@-]|^[\t\r\n]/.test(s)) s="'"+s;
   return '"'+s.replace(/"/g,'""')+'"';
 }
+
+// Merge only overlapping observed intervals. Keep the source rows for drill-down.
+function deviceGroups(rows,cal,selection) {
+  const groups=new Map();
+  const windows=selection==null?[cal]:cal.slots.filter(s=>s.day===selection||s.key===selection);
+  for(const r of rows) {
+    let g=groups.get(r.mac);
+    if(!g){
+      g={mac:r.mac,rows:[],seconds:0,first:Infinity,last:-Infinity,latest:r};
+      groups.set(r.mac,g);
+    }
+    if(r.last_seen>g.latest.last_seen)g.latest=r;
+    g.rows.push(r);
+  }
+  for(const g of groups.values()){
+    g.rows.sort((a,b)=>b.start-a.start);
+    for(const w of windows){
+      let cursor=w.a;
+      for(let i=g.rows.length-1;i>=0;i--){
+        const r=g.rows[i],a=Math.max(w.a,r.start),b=Math.min(w.b,r.last_seen);
+        if(b<a||a>=w.b)continue;
+        g.first=Math.min(g.first,a);g.last=Math.max(g.last,b);
+        g.seconds+=Math.max(0,b-Math.max(a,cursor));
+        cursor=Math.max(cursor,b);
+      }
+    }
+  }
+  return [...groups.values()].sort((a,b)=>b.last-a.last);
+}

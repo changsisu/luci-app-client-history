@@ -29,13 +29,32 @@ function vendor() {
  }
  return true;
 }
+let uptime = {};
+function stationAge(mac, seconds) {
+ if (type(seconds)=='int' && seconds>=0 && seconds<315360000)
+  uptime[uc(mac)] = seconds;
+}
+function stationTimes(iface) {
+ if (!match(iface,/^[a-zA-Z0-9_.-]+$/)) return;
+ let p = popen('iw dev '+iface+' station dump 2>/dev/null');
+ if (!p) return;
+ let output = p.read('all') || '';
+ if (p.close()!=0) return;
+ let mac;
+ for (let line in split(output,'\n')) {
+  let header = match(line,/^Station +([0-9A-Fa-f:]+)/);
+  if (header) mac=header[1];
+  let age = match(line,/^\s*connected time:\s*([0-9]+)\s+seconds/);
+  if (mac && age && match(mac,macPattern)) stationAge(mac,int(age[1]));
+ }
+}
 function stations(iface) {
  let h = c.call('hostapd.' + iface, 'get_clients', {});
  if (type(h) == 'object' && type(h.clients) == 'object') {
   for (let m in h.clients) {
    let d = h.clients[m];
    if (!match(m,macPattern) || type(d.assoc) != 'bool' || type(d.authorized) != 'bool') exit(1);
-   if (d.assoc && d.authorized) add(m,iface);
+   if (d.assoc && d.authorized) { add(m,iface); stationAge(m,d.connected_time); }
   }
   return;
  }
@@ -43,7 +62,7 @@ function stations(iface) {
  if (type(a) != 'object' || type(a.results) != 'array') exit(1);
  for (let d in a.results) {
   if (type(d.mac) != 'string' || !match(d.mac,macPattern) || type(d.authorized) != 'bool') exit(1);
-  if (d.authorized) add(d.mac,iface);
+  if (d.authorized) { add(d.mac,iface); stationAge(d.mac,d.connected_time); }
  }
 }
 let gl = vendor();
@@ -52,6 +71,7 @@ for (let i=2; i<length(ARGV); i++) {
  wireless[parts[0]] = true;
  bands[parts[0]] = parts[1];
  if (!gl) stations(parts[0]);
+ stationTimes(parts[0]);
 }
 // Read the LAN bridge's Linux __fdb_entry records. The low and high
 // port bytes are separate. Ignore local addresses and radio ports.
@@ -136,19 +156,31 @@ for (let mac in r.clients) {
  push(rows, [uc(mac),d]);
 }
 let last = int(ARGV[1]) || 0;
-if (last > now) last = 0;
+let startup = getenv('CH_START') || 'normal';
 let grace = int(ARGV[0]);
 if (!(grace >= 0 && grace <= 3600)) grace = 90;
 print('BEGIN IMMEDIATE;\nCREATE TEMP TABLE seen(mac TEXT PRIMARY KEY,iface TEXT,ip TEXT,source TEXT);\n');
-if (last && now-last>180)
+print('DELETE FROM association;\n');
+if (startup=='cold')
+ print("UPDATE sessions SET ended=last_seen,reason='router reboot or cold restore' WHERE ended IS NULL;\n");
+else if ((startup=='resume' && !last) || last>now || (last && now-last>180))
  print("UPDATE sessions SET ended=last_seen,reason='observation gap' WHERE ended IS NULL;\n");
 for (let row in rows) {
  let m=q(row[0]), d=row[1], t=type(d.online_time)=='int' && d.online_time>0 && d.online_time<=now ? d.online_time : 0;
  print("INSERT INTO devices VALUES(",m,",",q(d.name),",",q(d.ip),",",q(d.iface),",",t,",",now,") ON CONFLICT(mac) DO UPDATE SET name=coalesce(nullif(excluded.name,''),devices.name),ip=coalesce(nullif(excluded.ip,''),devices.ip),iface=coalesce(nullif(excluded.iface,''),devices.iface),native_time=excluded.native_time;\n");
+ if (d.online && uptime[row[0]] != null && now-uptime[row[0]]>=1704067200)
+  print('INSERT INTO association VALUES(',m,',',now-uptime[row[0]],');\n');
  if (d.online) print('INSERT INTO seen VALUES(',m,',',q(d.iface),',',q(d.ip),',',q(sources[row[0]]),');\n');
 }
 let coverage = gl ? '1' : "(source='lan' AND "+(hasWire?1:0)+") OR (source='ap' AND "+(hasAP?1:0)+")";
-print("UPDATE sessions SET ended=last_seen,reason='interface changed' WHERE ended IS NULL AND id IN (SELECT x.sid FROM session_detail x JOIN sessions s ON s.id=x.sid JOIN seen v ON v.mac=s.mac WHERE v.iface<>x.iface AND v.iface<>'');\n");
+if (startup=='resume')
+ print("UPDATE sessions SET ended=last_seen,reason='collector restarted' WHERE ended IS NULL AND (last_seen<",now-180," OR last_seen>",now," OR mac NOT IN (SELECT mac FROM seen));\n");
+// A new association on the same AP after the last sighting confirms a reconnect.
+print("UPDATE sessions SET ended=last_seen,reason='new association' WHERE ended IS NULL AND id IN (SELECT s.id FROM sessions s JOIN session_detail x ON s.id=x.sid JOIN seen v ON v.mac=s.mac JOIN association a ON a.mac=s.mac WHERE x.iface=v.iface AND a.since>s.last_seen+2);\n");
+let changed = " FROM sessions s JOIN session_detail x ON x.sid=s.id JOIN seen v ON s.mac=v.mac WHERE s.ended IS NULL AND v.iface<>x.iface AND v.iface<>'' AND x.iface<>''";
+let wifi = "((x.source='ap' AND v.source='ap') OR (x.source='gl' AND v.source='gl' AND (lower(x.iface) GLOB '*ghz*' OR lower(x.iface) GLOB 'wl*' OR lower(x.iface) GLOB 'phy*' OR lower(x.iface) GLOB 'wifi*') AND (lower(v.iface) GLOB '*ghz*' OR lower(v.iface) GLOB 'wl*' OR lower(v.iface) GLOB 'phy*' OR lower(v.iface) GLOB 'wifi*')))";
+print("INSERT OR REPLACE INTO session_changes SELECT s.id,",now,",x.iface,v.iface",changed," AND ",wifi,";\n");
+print("UPDATE sessions SET ended=last_seen,reason='interface changed' WHERE id IN (SELECT s.id",changed," AND NOT (",wifi,"));\n");
 print("INSERT OR IGNORE INTO sessions(mac,start,last_seen) SELECT mac,",now,",",now," FROM seen;\n");
 print("UPDATE sessions SET last_seen=",now," WHERE ended IS NULL AND mac IN (SELECT mac FROM seen);\n");
 print("INSERT OR REPLACE INTO session_detail SELECT s.id,coalesce(nullif(v.iface,''),x.iface,''),coalesce(nullif(v.ip,''),x.ip,''),v.source,'online',NULL FROM sessions s JOIN seen v ON s.mac=v.mac LEFT JOIN session_detail x ON x.sid=s.id WHERE s.ended IS NULL;\n");

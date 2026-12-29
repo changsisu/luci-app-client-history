@@ -16,3 +16,11 @@ CREATE TRIGGER IF NOT EXISTS expire_detail AFTER DELETE ON sessions
  BEGIN DELETE FROM session_detail WHERE sid=OLD.id; END;
 CREATE INDEX IF NOT EXISTS session_mac ON sessions(mac,start);
 CREATE TABLE IF NOT EXISTS local_aliases(mac TEXT PRIMARY KEY,alias TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS session_changes(
+ sid INTEGER NOT NULL, seen INTEGER NOT NULL, previous TEXT, current TEXT,
+ PRIMARY KEY(sid,seen)
+);
+CREATE TRIGGER IF NOT EXISTS expire_changes AFTER DELETE ON sessions
+ BEGIN DELETE FROM session_changes WHERE sid=OLD.id; END;
+-- Live station data is refreshed per poll and excluded from flash checkpoints.
+CREATE TABLE IF NOT EXISTS association(mac TEXT PRIMARY KEY,since INTEGER NOT NULL);

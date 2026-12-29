@@ -26,7 +26,7 @@ print(json.load(sys.stdin).get(sys.argv[-1][2:],''))
     save(lib/'import-logs','#!/bin/sh\nexit 0\n')
     save(lib/'snapshot',"""#!/bin/sh
 cat <<SQL
--- backend OpenWrt + Ethernet
+-- backend OpenWrt Wi-Fi + Ethernet
 BEGIN IMMEDIATE;
 INSERT OR IGNORE INTO devices VALUES('02:00:00:00:00:AA','Desk','192.168.8.44','lan1',0,1);
 INSERT INTO sessions VALUES(1,'02:00:00:00:00:AA',1,2,NULL,NULL);
@@ -44,6 +44,7 @@ SQL
             if (run/'health').exists() or proc.poll() is not None:break
             time.sleep(.05)
         result=call('devices')
+        assert result['backend']=='OpenWrt Wi-Fi + Ethernet',result
         assert result['health']['persistence']=='ok',result
         assert result['rows'][0]['state']=='online'
         assert call('history',start=1,end=10)['rows'][0]['iface']=='lan1'
@@ -73,4 +74,31 @@ SQL
     with sqlite3.connect(flash/'history.db') as db:
         assert db.execute('SELECT alias FROM local_aliases').fetchone()==('A',)
         assert db.execute('SELECT retention FROM settings').fetchone()==(90,)
+    # A package upgrade retains tmpfs. Ensure the next scan sees the prior
+    # poll and an open session, then simulate boot by dropping only tmpfs.
+    save(lib/'snapshot', '''#!/bin/sh
+echo "$CH_START $1" > "$RUN/probe"
+cat <<SQL
+-- backend OpenWrt Wi-Fi + Ethernet
+BEGIN IMMEDIATE;
+UPDATE sessions SET last_seen=last_seen+1 WHERE ended IS NULL;
+COMMIT;
+SQL
+'''.replace('$RUN',str(run)))
+    for mode in ('resume','cold'):
+        if mode=='cold':shutil.rmtree(run)
+        else:
+            (run/'health').unlink()
+            (run/'upgrade').touch()
+        proc=subprocess.Popen([root/'daemon'],env=env,start_new_session=True)
+        try:
+            for _ in range(150):
+                if (run/'health').exists() or proc.poll() is not None: break
+                time.sleep(.05)
+            state,last=(run/'probe').read_text().split()
+            assert state==mode and (int(last)>0)==(mode=='resume')
+            assert call('devices')['rows'][0]['state']=='online'
+        finally:
+            if proc.poll() is None:os.killpg(proc.pid,15)
+            proc.wait(timeout=10)
     print('PASS: daemon, status, session and observation queries, settings and shutdown flush')

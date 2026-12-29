@@ -1,8 +1,8 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell}=
+const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups}=
   new Function(fs.readFileSync('ui/metrics.js','utf8')+
-  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell};')();
+  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups};')();
 const c=routerClock('Asia/Singapore');
 assert.equal(c.stamp(1798434000),'2026-12-28 13:00:00');
 const ny=routerClock('America/New_York');
@@ -37,3 +37,12 @@ assert.equal(hexName(" Jo's 手机 "),Buffer.from("Jo's 手机").toString('hex')
 assert.throws(()=>hexName('x'.repeat(65)));
 assert.equal(csvCell('=1'),'"\'=1"');
 console.log('PASS: router time, DST, midnight, distinct devices, duration, filters, aliases and CSV');
+
+const periods=[{mac:'a',start:1,last_seen:30},{mac:'a',start:20,last_seen:40},
+  {mac:'a',start:70,last_seen:95},{mac:'b',start:20,last_seen:45}];
+const window73={a:10,b:90,slots:[{a:20,b:80,key:4}]};
+const grouped73=deviceGroups(periods,window73,null);
+assert.equal(grouped73.length,2);
+assert.equal(grouped73[0].seconds,50);
+assert.equal(grouped73[0].rows.length,3);
+assert.equal(deviceGroups(periods,window73,4)[0].seconds,30);

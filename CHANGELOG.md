@@ -1,3 +1,11 @@
+# 0.7.3
+
+- Group sessions by device by default in LuCI and GL.iNet. Expand the count for original records or switch to individual sessions. Current status and past outcomes are separate.
+- Resume confirmed same-boot sessions across upgrades and collector restarts within 180 seconds. Split on long gaps and cold restores. Record Wi-Fi roaming without restarting the session.
+- Show live Wi-Fi association duration where available, with observed session time as fallback. Keep cumulative totals separate.
+- Fix the OpenWrt Wi-Fi backend label, show the installed version and log unexpected restarts.
+- Add regression tests for grouped totals, restart recovery, reboot, reconnect, roaming and both packaged dashboards.
+
 # 0.7.2
 
 - Both dashboards show seconds for short sessions, friendly Wi-Fi bands and Ethernet ports, and colour-coded status badges. Raw interfaces remain available in tooltips and CSV.

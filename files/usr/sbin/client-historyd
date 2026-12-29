@@ -1,16 +1,33 @@
 #!/bin/sh
 . /usr/lib/client-history/storage
+# The live DB and markers are in tmpfs. A cold restore cannot prove continuity.
+mode=cold
+if [ -s "$DB" ] && [ "$(cat "$RUN/origin" 2>/dev/null)" = "$DIR" ] && valid "$DB"; then
+ mode=resume
+fi
 prepare start || { logger -t client-history 'Storage unavailable, over limit or invalid. Check mount, free space and backups.'; exit 1; }
-rm -f "$RUN/last" "$RUN/backend"
-write_db "UPDATE sessions SET ended=last_seen,reason='collector restarted' WHERE ended IS NULL;" || exit 1
+LAST=$(cat "$RUN/last" 2>/dev/null)
+case "$LAST" in ''|*[!0-9]*|???????????*) LAST=0;; esac
+if [ "$mode" = cold ]; then
+ LAST=0
+ rm -f "$RUN/last" "$RUN/backend"
+ logger -t client-history 'Cold start or restored database'
+elif [ -f "$RUN/active" ]; then
+ logger -t client-history 'Unexpected collector restart (unclean exit). Check procd and kernel logs.'
+elif [ -f "$RUN/upgrade" ]; then
+ logger -t client-history 'Package upgrade. Checking session continuity.'
+else
+ logger -t client-history 'Collector started. Checking session continuity.'
+fi
+rm -f "$RUN/upgrade"
+echo "$$" > "$RUN/active"
 NEXT=0
 SYNC=0
-LAST=0
 T=$(mktemp "$RUN/poll.XXXXXX") || exit 1
 finish() {
  trap - HUP INT TERM
  checkpoint || logger -t client-history 'Final checkpoint failed'
- rm -f "$T"
+ rm -f "$T" "$RUN/active"
  exit 0
 }
 trap finish HUP INT TERM
@@ -43,11 +60,12 @@ while :; do
    fi
    NEXT=$((NOW+300))
   fi
-  if ! "$LIB/snapshot" "$LAST" "$GRACE" > "$T" || ! grep -q '^COMMIT;' "$T"; then
+  if ! CH_START="$mode" "$LIB/snapshot" "$LAST" "$GRACE" > "$T" || ! grep -q '^COMMIT;' "$T"; then
    STATUS=discovery-failed
   elif ! write_db < "$T"; then
    STATUS=database-write-failed
   else
+   mode=normal
    LAST=$(date +%s)
    echo "$LAST" > "$RUN/last"
    sed -n '1s/^-- backend //p' "$T" > "$RUN/backend"

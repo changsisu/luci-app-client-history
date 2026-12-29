@@ -66,3 +66,4 @@
 .ch7.dark .status-offline{background:#572d38;color:#ffc1c5}
 .ch7.dark .status-idle{background:#523e1f;color:#ffda95}
 .ch7.dark .status-unknown{background:#354253;color:#dce5f0}
+.ch7 td.nested{padding:0 12px;background:var(--soft)}.ch7 .running{font-variant-numeric:tabular-nums}

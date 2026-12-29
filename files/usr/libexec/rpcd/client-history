@@ -31,18 +31,18 @@ case "$1" in
     B=$(printf '%s' "$INPUT" | jsonfilter -e '@.before' 2>/dev/null)
     case "$B" in ''|*[!0-9]*) fail 'Invalid cursor';; esac
     [ "${#B}" -le 16 ] || fail 'Invalid cursor'
-    SQL="SELECT s.id,s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.mac='$M' AND ($B=0 OR s.id<$B) ORDER BY s.id DESC LIMIT 201;";;
+    SQL="SELECT s.id,s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,(SELECT group_concat(c.seen||' '||c.previous||' → '||c.current,char(10)) FROM session_changes c WHERE c.sid=s.id) moves,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.mac='$M' AND ($B=0 OR s.id<$B) ORDER BY s.id DESC LIMIT 201;";;
    history|observations)
     A=$(printf '%s' "$INPUT" | jsonfilter -e '@.start' 2>/dev/null); B=$(printf '%s' "$INPUT" | jsonfilter -e '@.end' 2>/dev/null)
     if [ -z "$A" ] && [ -z "$B" ]; then A=$((NOW-366*86400)); B=$((NOW+86400)); fi
     case "$A:$B" in *[!0-9:]*|:*|*:) fail 'Invalid date range';; esac
     [ "${#A}" -le 10 ] && [ "${#B}" -le 10 ] && [ "$A" -lt "$B" ] && [ "$((B-A))" -le 73440000 ] || fail 'Invalid date range'
     if [ "$2" = history ]; then
-     SQL="SELECT s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.start<$B AND s.last_seen>=$A ORDER BY s.start DESC LIMIT 20001;"
+     SQL="SELECT s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,(SELECT group_concat(c.seen||' '||c.previous||' → '||c.current,char(10)) FROM session_changes c WHERE c.sid=s.id) moves,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.start<$B AND s.last_seen>=$A ORDER BY s.start DESC LIMIT 20001;"
     else
      SQL="SELECT o.mac,coalesce(l.alias,nullif(a.alias,''),o.name) name,o.ip,o.iface,o.seen,o.rx,o.tx,'GL.iNet timestamp' source FROM observations o LEFT JOIN aliases a ON a.mac=o.mac LEFT JOIN local_aliases l ON l.mac=o.mac WHERE o.seen>=$A AND o.seen<$B UNION ALL SELECT e.mac,coalesce(l.alias,nullif(a.alias,''),d.name),d.ip,e.iface,e.seen,NULL,NULL,'hostapd '||e.event FROM wifi_events e LEFT JOIN devices d ON d.mac=e.mac LEFT JOIN aliases a ON a.mac=e.mac LEFT JOIN local_aliases l ON l.mac=e.mac WHERE e.seen>=$A AND e.seen<$B ORDER BY seen DESC LIMIT 20001;"
     fi;;
-   devices) SQL="SELECT d.mac,d.name hostname,a.alias vendor_alias,l.alias local_alias,coalesce(l.alias,nullif(a.alias,''),d.name) name,d.ip,d.iface,d.native_time,d.known_since,coalesce(x.state,'offline') state,CASE WHEN x.state='online' THEN 1 ELSE 0 END online,(SELECT min(start) FROM sessions s WHERE s.mac=d.mac) first_observed,(SELECT max(last_seen) FROM sessions s WHERE s.mac=d.mac) last_observed FROM devices d LEFT JOIN sessions active ON active.mac=d.mac AND active.ended IS NULL LEFT JOIN session_detail x ON x.sid=active.id LEFT JOIN aliases a ON a.mac=d.mac LEFT JOIN local_aliases l ON l.mac=d.mac ORDER BY name,d.mac;";;
+   devices) SQL="SELECT d.mac,d.name hostname,a.alias vendor_alias,l.alias local_alias,coalesce(l.alias,nullif(a.alias,''),d.name) name,d.ip,d.iface,d.native_time,d.known_since,active.start current_start,(SELECT since FROM association WHERE mac=d.mac) associated_since,coalesce(x.state,'offline') state,CASE WHEN x.state='online' THEN 1 ELSE 0 END online,(SELECT min(start) FROM sessions s WHERE s.mac=d.mac) first_observed,(SELECT max(last_seen) FROM sessions s WHERE s.mac=d.mac) last_observed FROM devices d LEFT JOIN sessions active ON active.mac=d.mac AND active.ended IS NULL LEFT JOIN session_detail x ON x.sid=active.id LEFT JOIN aliases a ON a.mac=d.mac LEFT JOIN local_aliases l ON l.mac=d.mac ORDER BY name,d.mac;";;
    settings) P=$(cat "$RUN/poll" 2>/dev/null); case "$P" in ''|*[!0-9]*) P=15;; esac; SQL="SELECT $P AS interval,retention FROM settings WHERE id=1;";;
    set_settings)
     R=$(printf '%s' "$INPUT" | jsonfilter -e '@.retention' 2>/dev/null)
@@ -55,7 +55,7 @@ case "$1" in
   R=$(sqlite3 -readonly -json -cmd '.timeout 3000' "$DB" "$SQL") || fail 'Database read failed'
   T=$(cat $RUN/last 2>/dev/null); case "$T" in ''|*[!0-9]*) T=0;; esac
   BACKEND=$(cat $RUN/backend 2>/dev/null)
-  case "$BACKEND" in ''|*[!A-Za-z0-9.\ +]*) BACKEND=unknown;; esac
+  case "$BACKEND" in ''|*[!A-Za-z0-9.\ +-]*) BACKEND=unknown;; esac
   Z=$(uci -q get system.@system[0].zonename); case "$Z" in ''|*[!A-Za-z0-9_+/-]*) Z=UTC;; esac
   H=$(cat "$RUN/health" 2>/dev/null)
   [ -n "$H" ] || H='{}'

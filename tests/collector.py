@@ -23,17 +23,18 @@ def record(mac, port, local=0):
     return bytes.fromhex(mac.replace(':','')) + bytes([port,local])+bytes(8)
 fdb.write_bytes(record(eth,1)+record(wifi,2)+record('02:11:11:11:11:11',1,1))
 (root/'leases').write_text("0 "+eth+" 192.168.8.2 Sam's-PC *\n0 02:11:22:33:44:55 192.168.8.5 absent *\n")
-def collect(now,last,gl=None,radio=ap,fail=False,extra=None,band='',neighbors=''):
+def collect(now,last,gl=None,radio=ap,fail=False,extra=None,band='',neighbors='',startup='normal',dump=''):
     calls={'gl-clients':gl, 'hostapd.wlan0':radio}
     calls.update(extra or {})
     script=(D/'snapshot.uc').read_text().split('\n',1)[1]
     script=script.replace('/sys/class/net/',str(root)+'/').replace('/tmp/dhcp.leases',str(root/'leases')).replace('time()',str(now))
     script=script.replace("let neighbors = {},", "let neighbors = "+json.dumps(neighbors or {})+",").replace("popen('ip '+family+' neigh show dev '+dev+' 2>/dev/null')","null")
+    script=script.replace("popen('iw dev '+iface+' station dump 2>/dev/null')","({read:()=>"+json.dumps(dump)+",close:()=>0})")
     src=root/'fixture.uc'
     src.write_text("let replies="+json.dumps(calls)+"; let connect=()=>({call:(a,b,c)=>replies[a]});\n"+script)
     args=[os.environ.get('UCODE','ucode'),str(src),'90',str(last)]
     if radio is not None: args.append('wlan0:'+band)
-    res=subprocess.run(args,capture_output=True,text=True)
+    res=subprocess.run(args,env=dict(os.environ,CH_START=startup),capture_output=True,text=True)
     if res.stderr: raise RuntimeError(res.stderr)
     assert res.returncode == int(fail), (res.returncode,res.stdout)
     if fail: return
@@ -73,3 +74,24 @@ fdb.write_bytes(b'bad')
 collect(t+750,t+735,fail=True)
 assert rows('pragma integrity_check')==[('ok',)]
 print('PASS: vendor fallback, FDB age, IPv6, roaming, grace, loss of coverage, gaps')
+
+fdb.write_bytes(b'')
+db.execute('delete from sessions')
+q="select start,last_seen from sessions where ended is null"
+collect(t,0,band='5GHz',dump='Station '+wifi+' (on wlan0)\n connected time: 120 seconds')
+assert rows('select since from association')==[(t-120,)]
+collect(t+180,t,band='5GHz',startup='resume')
+assert rows(q)==[(t,t+180)]
+collect(t+195,t+180,band='2.4GHz')
+assert rows(q)==[(t,t+195)]
+assert rows('select previous,current from session_changes')==[('wlan0 / 5GHz','wlan0 / 2.4GHz')]
+collect(t+210,t+195,band='2.4GHz',radio={'clients':{wifi:{'assoc':True,'authorized':True,'connected_time':3}}})
+assert rows(q)==[(t+210,t+210)]
+collect(t+225,t+210,band='2.4GHz',startup='cold')
+assert rows(q)==[(t+225,t+225)]
+collect(t+406,t+225,band='2.4GHz',startup='resume')
+assert rows(q)==[(t+406,t+406)]
+collect(t+420,t+406,radio={'clients':{}},startup='resume')
+assert not rows(q)
+assert rows('select reason from sessions order by id')==[('new association',),('router reboot or cold restore',),('observation gap',),('collector restarted',)]
+print('PASS: resume, association age, roaming, reboot, monitoring gaps and absent clients')

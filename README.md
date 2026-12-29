@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.7.2 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.7.3 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -8,21 +8,29 @@ Open **Applications → Client History** on compatible GL.iNet SDK4 firmware or 
 
 * **Overview** shows current online devices, distinct devices in the selected dates, session count, and accumulated device hours. Time is clipped to the selected dates. Two devices present for one hour contribute two device hours.
 * **Activity by hour** counts distinct MAC addresses for each weekday and hour in router time, including sessions spanning midnight. Select a square or calendar date to inspect the corresponding sessions. Point observations in Imports are excluded. The overview totals still describe the whole filtered range.
-* **Sessions** uses today, 7 days, 30 days, a calendar month, or a custom inclusive range up to 31 days. Filters include connection type, Wi-Fi band, current device status, hostname, interface, MAC and IP. Unreported bands stay unclassified. Historical rows use the connection recorded at the time. Dates refer to the router's configured timezone, with UTC fallback.
+* **Sessions** uses today, 7 days, 30 days, a calendar month, or a custom inclusive range up to 31 days. Filters include connection type, Wi-Fi band, current device status, hostname, interface, MAC and IP. Unreported bands stay unclassified. A session shows the last interface and IP it used. Expand the session count for original records and recorded Wi-Fi moves. Filters use the latest interface of each session. Dates refer to the router's configured timezone, with UTC fallback.
 * **Devices** lists all known devices regardless of the date range. Select a name for its identifiers, recent activity timeline, and full retained session history in batches of 200. This history includes sessions outside the dashboard range. A randomized MAC appears as a separate device.
 * **Local aliases** support up to 64 printable characters. Changes require write access. An alias applies to that MAC across the app, takes priority over GL.iNet names and never edits DHCP or the vendor database. Clearing it restores the imported name or hostname. The next checkpoint saves changes to persistent storage, except in RAM mode.
 * **CSV** exports all matching rows from the selected result set, including rows beyond the displayed page. Timestamps are Unix seconds. A warning appears when a monthly query reaches the 20,001-row cap. Select a smaller range for complete results.
 * **Settings** shows collector and storage health and controls retention. The dashboard refreshes every 30 seconds while visible, pausing while edits are in progress.
 
+## Session continuity
+
+Overview and Sessions default to one row per MAC address. Observed totals combine overlapping intervals once and exclude gaps between records. Selecting a heatmap cell or day clips the grouped total to that selection. Individual sessions and CSV retain full records. No old rows are merged or deleted by grouping.
+
+Current duration uses Wi-Fi association age when reported by the router, otherwise the current observed session. It ticks between refreshes and stops on stale data. Association time can predate monitoring and resets on roaming. It does not backfill history.
+
+After an upgrade or collector restart, an open session can resume on the same boot if the same MAC is seen again within 180 seconds, with a compatible connection and no evidence of a new same-AP association. Short gaps inside resumed sessions count as continuous. IP changes and Wi-Fi roaming keep the session. A cold database restore, router reboot or longer monitoring gap splits it. The service logs unclean restarts without assuming why the process stopped.
+
 ## Builds and releases
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.7.2-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.7.3-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.7.2 -m "Client History 0.7.2"
-git push origin v0.7.2
+git tag -a v0.7.3 -m "Client History 0.7.3"
+git push origin v0.7.3
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -38,7 +46,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.7.2.tar.gz -C ch-probe
+tar xzf client-history-probe-0.7.3.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -60,14 +68,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.7.2-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.7.3-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.7.2-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.7.3-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
