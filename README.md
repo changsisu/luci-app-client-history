@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.9.0 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.9.1 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -38,11 +38,11 @@ After an upgrade or collector restart, an open session can resume on the same bo
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.9.0-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.9.1-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.9.0 -m "Client History 0.9.0"
-git push origin v0.9.0
+git tag -a v0.9.1 -m "Client History 0.9.1"
+git push origin v0.9.1
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -58,7 +58,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.9.0.tar.gz -C ch-probe
+tar xzf client-history-probe-0.9.1.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -80,14 +80,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.9.0-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.9.1-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.9.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.9.1-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
@@ -135,7 +135,7 @@ The service validates the database at startup. A pre-upgrade backup and periodic
 
 CI runs browser tests against the packaged SDK4 and LuCI adapters with simulated RPC data, including filtering, aliases, mobile layout, exports and session errors. Unit tests cover timezones, daylight saving transitions, cross-midnight sessions and heatmap counts. CI runs collector fixtures against two pinned ucode revisions. SQLite tests exercise schema upgrades, RAM buffering, unchanged checkpoints, disconnect grace, roaming, backup rotation, corruption recovery, limits and missing mounts. A daemon test uses mock router I/O with the real SQLite CLI, RPC queries and shutdown flush. Node and Lua tests cover SDK4 requests, session errors and input validation. Package tests extract and compare both payloads and check APK metadata and SDK4 menu hooks. These checks cannot establish live radio behavior, firmware login compatibility or actual flash endurance.
 
-## Upgrade and recovery checklist for 0.9.0
+## Upgrade and recovery checklist for 0.9.1
 
 1. On either dashboard open **Backup & recovery**. Check database integrity, storage status, free space and the reported system backup list. The package registers both the internal database and UCI configuration with keep.d. A positive result checks the current sysupgrade list only. Vendor updaters and resets can discard both. Check that your firmware has room for the backup.
 2. Choose **Prepare for upgrade**. This checkpoints persistent history and downloads a compressed logical snapshot. RAM mode only downloads. If a checkpoint fails, use Download backup. Save the file outside the router and verify it using Verify and preview before flashing. Do not restore during this check. Back up router settings separately.

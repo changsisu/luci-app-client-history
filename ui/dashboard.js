@@ -103,7 +103,9 @@ function mountHistory(root,request) {
     start.max=end.max=today;start.min=end.min='2024-01-01';
     const dates=row(month,start,'–',end);
     start.setAttribute('aria-label','Start date');end.setAttribute('aria-label','End date');
-    tools.append(e('div','gap',between(presets,dates)));
+    const range=e('div','gap',between(presets,dates));
+    if(tab==='Overview')tools.prepend(range);
+    else tools.append(range);
     if(tab==='Sessions')tools.append(muted('Select up to 31 days. Session times use the router timezone.'));
   }
   function setRange(a,b) {
@@ -458,7 +460,10 @@ function mountHistory(root,request) {
       picked?btn(picked+' ×',()=>{selection=null;page=0;draw();},'chosen'):null),
       btn('Export CSV',exportCSV,'primary')),options);
     box.append(muted((grouped?'Expand a session count for dates and individual records. CSV exports device totals.':'CSV exports individual sessions.')+' Wired activity is estimated.'),grouped?groupTable(groups):sessionTable(list));
-    if(tab==='Overview' && selection!==null){
+    // Keep the search input mounted while typing and put matches before charts.
+    if(tab==='Overview' && selection===null && Object.values(filters).some(v=>v.trim())){
+      body.prepend(box);
+    } else if(tab==='Overview' && selection!==null){
       const split=body.querySelector('.split');
       if(typeof selection==='number')body.insertBefore(box,split);
       else body.append(box);

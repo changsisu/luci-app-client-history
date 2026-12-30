@@ -44,6 +44,17 @@ with sync_playwright() as p:
   assert page.locator('.usage-bar').count()==7
   assert '90.0%' in page.locator('.fields').first.inner_text()
   assert page.get_by_text('New',exact=True).count()==6
+  search=page.get_by_role('searchbox')
+  for width in [370,1080]:
+   page.set_viewport_size({'width':width,'height':1070})
+   search.fill('Office laptop')
+   assert page.locator('.summary-row').count()==1
+   assert search.evaluate('el=>el===document.activeElement')
+   assert page.locator('.groups').bounding_box()['y'] < page.locator('.metrics').first.bounding_box()['y']
+   search.fill('no match xyz')
+   assert not page.locator('.summary-row').count()
+   search.fill('')
+   assert page.locator('.groups').bounding_box()['y'] > page.locator('.metrics').first.bounding_box()['y']
   click('Hide Hourly heatmap')
   assert not page.locator('.tile').count()
   click('Show Hourly heatmap')

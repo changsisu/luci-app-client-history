@@ -1,3 +1,9 @@
+# 0.9.1
+
+- On GL.iNet and LuCI, searching or filtering the Overview brings matching devices or sessions directly below the filters. Clearing all filters restores the charts above the list.
+- Keep search focus while typing. Test results, empty searches and clearing on desktop and mobile layouts.
+- Backups now report version 0.9.1. The restore tool also accepts backups from 0.9.0.
+
 # 0.9.0
 
 - Add Backup & recovery to both GL.iNet and LuCI. Check the firmware backup list, flush persistent storage and download a portable backup before flashing.
