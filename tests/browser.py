@@ -73,7 +73,11 @@ with sync_playwright() as p:
   metric=page.get_by_label('Daily usage metric')
   assert metric.input_value()=='combined'
   day=page.locator('.usage-bar').last
-  assert day.locator('.online-fill').count()==1
+  assert page.locator('.combined .bar-fill').count()==7
+  assert day.locator('.bar-fill').count()==1
+  assert page.locator('.combined .time-only').count()
+  assert 'Download 1 MB' in day.get_attribute('title') and 'Upload 500 KB' in day.get_attribute('title')
+  assert day.locator('.bytes-rx').bounding_box()['height'] > day.locator('.bytes-tx').bounding_box()['height']
   assert day.locator('.bytes-rx').count() and day.locator('.bytes-tx').count()
   assert 'Time online' in day.get_attribute('aria-label') and '1.5 MB' in day.inner_text()
   assert page.locator('.usage-bar').first.is_enabled()

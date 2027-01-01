@@ -219,12 +219,12 @@ function mountHistory(root,request) {
       const value=time?d.seconds:amount?.[cell||combined?'data':mode];
       return {d,amount,value};
     });
-    const max=Math.max(1,...items.map(r=>r.value||0));
-    const peakTime=Math.max(0,...days.map(d=>d.seconds));
+    const max=Math.max(1,...items.map(r=>combined?r.d.seconds:r.value||0));
     for(const {d,amount,value} of items){
       const fill=e('span','bar-fill');
-      fill.style.height=100*(value||0)/max+'%';
-      if(!time){
+      fill.style.height=100*(combined?d.seconds:value||0)/max+'%';
+      if(combined&&!value)fill.classList.add('time-only');
+      else if(!time){
         fill.classList.add('stacked');
         if(amount&&value){
           for(const key of ['tx','rx']){
@@ -240,10 +240,9 @@ function mountHistory(root,request) {
       const column=e('div','bar-col',muted(caption),track,muted(d.day.slice(5).replace('-','/')));
       const elapsed=duration(d.seconds);
       if(combined){
-        const online=e('span','bar-fill online-fill');
-        online.style.height=100*d.seconds/Math.max(1,peakTime)+'%';
-        track.prepend(online);
-        column.prepend(e('div','time-label',elapsed));
+        const brief=d.seconds>=60?duration(Math.floor(d.seconds/60)*60):elapsed;
+        const label=e('div','day-values',e('span','',brief),e('span','day-data',caption));
+        column.firstChild.replaceWith(label);
       }
       const breakdown=amount?'Total '+byteLabel(amount.data)+' · Download '+byteLabel(amount.rx)+' · Upload '+byteLabel(amount.tx):'No data sample';
       const text=d.day+' · '+(combined||time?'Time online '+elapsed:'')+(combined?' · ':'')+(time?'':breakdown);
@@ -254,7 +253,7 @@ function mountHistory(root,request) {
       bar.disabled=cell||(!combined&&!time&&value==null);
       chart.append(bar);
     }
-    const legend=row(combined&&e('span','time-label','● Time online'),e('span','legend-rx','● Download'),e('span','legend-tx','● Upload'),muted('— No measurement'));
+    const legend=row(combined&&muted('Height shows time online'),e('span','legend-rx','● Download'),e('span','legend-tx','● Upload'),muted('— No data reading'));
     const summary=time?muted('Tallest bar · '+duration(Math.max(0,...days.map(d=>d.seconds)))):
       cell?muted('Cellular WAN · '+byteLabel(t.mobile)+' · Whole interface, independent of device filters.'):
       e('div','usage-totals',
@@ -266,7 +265,7 @@ function mountHistory(root,request) {
         !individual&&stat('Top device',t.leader?name({mac:t.leader[0]}):'—',byteLabel(t.leader?.[1].data)));
     return panel(between(title('Daily usage'),picker),
       time?muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter devices.'):legend,
-      combined&&muted('Time and data use separate scales. '+(individual?'Select a day to inspect its timeline.':'Select a day to filter devices.')),
+      combined&&muted('Colors show the share of traffic in each direction. '+(individual?'Select a day to inspect its timeline.':'Select a day to filter devices.')),
       chart,summary,!time&&!cell&&muted(t.sources.size?'Sources · '+[...t.sources].join(', ')+' · Wi-Fi can include local transfers.':'No measured device traffic in these dates. Tracking requires two compatible readings.'));
   }
   function attachTraffic(groups,records,includeMissing=false){

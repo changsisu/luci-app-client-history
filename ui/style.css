@@ -111,11 +111,9 @@
 .ch7 .usage-totals strong{font-size:17px}
 .ch7 .usage-bar:disabled{opacity:1;cursor:default}
 
-.ch7 .combined .bar-track{gap:4px;margin-top:5px}
-.ch7 .combined .bar-fill{width:36%;max-width:36px}
-.ch7 .combined .online-fill{background:#6078d7}
-.ch7 .time-label{color:#4058b6}
-.ch7.dark .time-label{color:#b6c4ff}
-.ch7 .combined .bar-col{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ch7 .combined .time-label+.muted{color:var(--hot)}
-.ch7 .combined button.usage-bar{min-width:112px}
+.ch7 .combined .bar-track{margin-top:5px}
+.ch7 .combined .time-only{background:#8998af}
+.ch7 .day-values{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:0 6px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+.ch7 .day-data{color:var(--hot)}
+.ch7 .combined button.usage-bar{min-width:108px;display:flex;flex-direction:column;justify-content:flex-end}
+.ch7 .combined .bar-col{width:100%}

@@ -38,11 +38,12 @@ with tempfile.TemporaryDirectory() as tmp:
             run('put',f'{t},{i},'+base64.b64encode(data[i:i+150]).decode())
         return run('preview',t,bad)
     upload(blob[:-1],True)
-    assert blob.splitlines()[0].endswith(b' 0.9.4')
-    assert upload(blob.replace(b' 0.9.4\n',b' 0.9.0\n',1))['version']=='0.9.0'
-    assert upload(blob.replace(b' 0.9.4\n',b' 0.9.1\n',1))['version']=='0.9.1'
-    assert upload(blob.replace(b' 0.9.4\n',b' 0.9.2\n',1))['version']=='0.9.2'
-    assert upload(blob.replace(b' 0.9.4\n',b' 0.9.3\n',1))['version']=='0.9.3'
+    assert blob.splitlines()[0].endswith(b' 0.9.5')
+    assert upload(blob.replace(b' 0.9.5\n',b' 0.9.0\n',1))['version']=='0.9.0'
+    assert upload(blob.replace(b' 0.9.5\n',b' 0.9.1\n',1))['version']=='0.9.1'
+    assert upload(blob.replace(b' 0.9.5\n',b' 0.9.2\n',1))['version']=='0.9.2'
+    assert upload(blob.replace(b' 0.9.5\n',b' 0.9.3\n',1))['version']=='0.9.3'
+    assert upload(blob.replace(b' 0.9.5\n',b' 0.9.4\n',1))['version']=='0.9.4'
     ticket=upload(blob)['ticket']
     con.executescript("DELETE FROM local_aliases;")
     run('restore','wrong,full',True)

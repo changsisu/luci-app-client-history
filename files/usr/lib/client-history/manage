@@ -36,13 +36,13 @@ bundle() {
  rm -f "$B/source"
  hash=$(digest "$B/data.gz")
  [ "${#hash}" = 64 ] || return 1
- printf 'CH9 %s %s %s %s\n' "$hash" "$(date +%s)" "${fw:-unknown}" '0.9.4' > "$B/out" &&
+ printf 'CH9 %s %s %s %s\n' "$hash" "$(date +%s)" "${fw:-unknown}" '0.9.5' > "$B/out" &&
  cat "$B/data.gz" >> "$B/out" && rm "$B/data.gz"
 }
 preview() {
  read -r magic hash when fw version < "$B/in"
  [ "$magic" = CH9 ] || return 1
- case "$version" in 0.9.0|0.9.1|0.9.2|0.9.3|0.9.4) ;; *) return 1;; esac
+ case "$version" in 0.9.0|0.9.1|0.9.2|0.9.3|0.9.4|0.9.5) ;; *) return 1;; esac
  case "$when" in ''|*[!0-9]*|???????????*) return 1;; esac
  case "$fw" in ''|*[!a-zA-Z0-9._-]*) return 1;; esac
  tail -n +2 "$B/in" > "$B/data.gz" || return 1

@@ -1,3 +1,10 @@
+# 0.9.5
+
+- Show one bar per day in Time + data on GL.iNet and LuCI. Height represents time online and colors show the download and upload shares.
+- Show compact duration and data labels with one tooltip for exact time, total data, downloads and uploads.
+- Keep day filtering and separate metric views. Distinguish missing traffic readings from measured zero bytes.
+- Test the single bar in both dashboards and accept backups from versions 0.9.0 through 0.9.4.
+
 # 0.9.4
 
 - Show time online and data usage together by default on the GL.iNet and LuCI dashboards and in device details.
