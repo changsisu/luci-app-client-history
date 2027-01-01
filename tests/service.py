@@ -81,6 +81,11 @@ SQL
         assert call('settings')['rows'][0]['retention']==90
         assert call('settings')['rows'][0]['start_day']==1
         assert call('traffic',start=1,end=10)['rows']==[]
+        assert call('settings')['rows'][0]['has_traffic']==0
+        with sqlite3.connect(run/'live.db') as con:
+            con.execute("INSERT INTO traffic VALUES('CELL',1,'Cellular wwan0',0,0)")
+        assert call('settings')['rows'][0]['has_traffic']==1
+        assert call('traffic',start=1,end=10)['rows'][0]['client']=='CELL'
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid,15)

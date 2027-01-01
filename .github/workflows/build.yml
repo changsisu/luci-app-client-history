@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Optional on main only. Create a new release tag matching control, e.g. v0.9.6. Leave empty to build only.'
+        description: 'Optional on main only. Create a new release tag matching control, e.g. v0.9.7. Leave empty to build only.'
         required: false
         type: string
 permissions:

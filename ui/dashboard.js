@@ -800,19 +800,24 @@ function mountHistory(root,request) {
       if(!from){from=shift(today,-6);to=today;}
       const dates=calendar(c,from,to);
       const args={start:dates.a,end:dates.b};
-      const [a,b,config,usageData]=await Promise.all([call('history',args),call('observations',args),call('settings'),call('traffic',args).catch(()=>null)]);
+      const [a,b,config]=await Promise.all([call('history',args),call('observations',args),call('settings')]);
+      if(id!==seq||disposed)return;
+      // Offline devices and cellular WAN can still have recorded traffic.
+      // Older backends omit this flag, so only skip on an explicit zero.
+      const settings=rows(config)[0]||{};
+      const usageData=settings.has_traffic===0?{rows:[]}:await call('traffic',args).catch(()=>null);
       if(id!==seq||disposed)return;
       const first=!cal;
       clock=c;cal=dates;rangeKey=from+to;
       received=performance.now();info=devices;health=info.health||{};stale=!info.last_poll||info.now-info.last_poll>3*(health.poll||15);
       db=new Map(rows(info).map(r=>[r.mac,{...r,state:stale?'unknown':r.state||(r.online?'online':'offline')}]));
       sessions=rows(a);events=rows(b);
-      const settings=rows(config)[0]||{},previousDay=cycleDay;
+      const previousDay=cycleDay;
       retention=Number(settings.retention)||0;cycleDay=Number(settings.start_day)||1;
       cellDevice=settings.cell||'auto';meters=settings.meters||'';
       const datesByStart=new Map(cal.days.map(d=>[d.a,d.day]));
       traffic=usageData?rows(usageData).map(r=>({...r,date:datesByStart.get(r.day)||c.stamp(r.day).slice(0,10)})):[];
-      notice=!usageData?'Traffic accounting unavailable. Check the installed package.':traffic.length>=20001?'Traffic query limit reached. Choose a shorter range.':'';
+      notice=!usageData?'Could not load traffic records. Refresh to retry.':traffic.length>=20001?'Traffic query limit reached. Choose a shorter range.':'';
       loading=false;
       if(first||previousDay!==cycleDay||lastToday!==today)controls();
       if(detail) {

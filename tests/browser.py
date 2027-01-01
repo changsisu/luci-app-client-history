@@ -221,6 +221,38 @@ with sync_playwright() as p:
   page.get_by_label('Sort priority 2').select_option('ip')
   assert page.locator('.summary-row').first.get_by_text('Office laptop').count()
   assert page.evaluate('document.documentElement.scrollWidth')<=370
+  metric.select_option("combined")
+  page.evaluate('''()=>{
+    const original=window.mock;
+    window.trafficCalls=0;
+    window.scenario='fresh';
+    window.mock=async(f,a)=>{
+      if(f==='traffic'){
+        window.trafficCalls++;
+        if(window.scenario!=='recorded')throw Error('traffic request failed');
+      }
+      const reply=await original(f,a);
+      if(f==='settings')reply.rows[0].has_traffic=+['recorded','error'].includes(window.scenario);
+      if(f==='devices'||f==='history'){
+        reply.rows=window.scenario==='fresh'?[]:reply.rows.slice(0,1).map(r=>({...r,online:0,state:'offline',current_start:null,ended:r.last_seen}));
+      }
+      return reply;
+    };
+  }''')
+  click('Refresh')
+  assert page.locator('.summary-row').count()==0
+  assert not page.locator('.notice').count()
+  page.evaluate("()=>window.scenario='offline'")
+  click('Refresh')
+  assert page.locator('.summary-row').count()==1
+  assert not page.locator('.notice').count()
+  assert page.evaluate('window.trafficCalls')==0
+  page.evaluate("()=>window.scenario='recorded'")
+  click('Refresh')
+  assert page.locator('.day-transfer').count()
+  page.evaluate("()=>window.scenario='error'")
+  click('Refresh')
+  page.get_by_text('Could not load traffic records',exact=False).wait_for()
   page.evaluate('()=>window.fail=true')
   click('Refresh')
   page.get_by_text('Unable to load',exact=False).wait_for()

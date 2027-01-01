@@ -67,7 +67,7 @@ case "$1" in
      VENDOR="(SELECT company FROM oui.vendor WHERE prefix=substr(replace(d.mac,':',''),1,6))"
     fi
     SQL="${ATTACH}SELECT d.mac,$VENDOR manufacturer,p.icon,p.category,coalesce(p.favourite,0) favourite,d.name hostname,a.alias vendor_alias,l.alias local_alias,coalesce(l.alias,nullif(a.alias,''),d.name) name,d.ip,d.iface,d.native_time,d.known_since,active.start current_start,(SELECT since FROM association WHERE mac=d.mac) associated_since,coalesce(x.state,'offline') state,CASE WHEN x.state='online' THEN 1 ELSE 0 END online,(SELECT min(start) FROM sessions s WHERE s.mac=d.mac) first_observed,(SELECT max(last_seen) FROM sessions s WHERE s.mac=d.mac) last_observed FROM devices d LEFT JOIN profiles p ON p.mac=d.mac LEFT JOIN sessions active ON active.mac=d.mac AND active.ended IS NULL LEFT JOIN session_detail x ON x.sid=active.id LEFT JOIN aliases a ON a.mac=d.mac LEFT JOIN local_aliases l ON l.mac=d.mac ORDER BY name,d.mac;";;
-   settings) P=$(cat "$RUN/poll" 2>/dev/null); case "$P" in ''|*[!0-9]*) P=15;; esac; SQL="SELECT $P AS interval,retention,start_day,cell,(SELECT group_concat(DISTINCT source) FROM meter_base) AS meters FROM settings JOIN billing USING(id) WHERE id=1;";;
+   settings) P=$(cat "$RUN/poll" 2>/dev/null); case "$P" in ''|*[!0-9]*) P=15;; esac; SQL="SELECT $P AS interval,retention,start_day,cell,EXISTS(SELECT 1 FROM traffic) AS has_traffic,(SELECT group_concat(DISTINCT source) FROM meter_base) AS meters FROM settings JOIN billing USING(id) WHERE id=1;";;
    set_settings)
     R=$(printf '%s' "$INPUT" | jsonfilter -e '@.retention' 2>/dev/null)
     case "$R" in 30|90|365|730) ;; *) fail 'Invalid retention';; esac

@@ -1,3 +1,9 @@
+# 0.9.7
+
+- Skip the traffic request on GL.iNet and LuCI when the database has no traffic readings. The dashboard checks again on each refresh.
+- Keep recorded device and cellular usage available when all clients are offline. Report genuine traffic request failures separately.
+- Test empty history, offline devices, the first traffic reading, request failures and backup compatibility through 0.9.6.
+
 # 0.9.6
 
 - Show download (↓) and upload (↑) amounts directly below each measured daily total in Time + data on GL.iNet and LuCI.
