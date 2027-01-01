@@ -1,3 +1,11 @@
+# 0.9.3
+
+- Add daily traffic charts, usage summaries, per-device byte totals, sortable columns and CSV fields to GL.iNet and LuCI.
+- Add current and previous billing cycles with configurable start day, router-local dates and short-month handling.
+- Detect GL.iNet counters, optional nlbwmon and Wi-Fi station counters. Track cellular WAN independently. No quotas or alerts.
+- Keep counter baselines in RAM and include daily totals and billing settings in persistent storage and backups. Existing time history is preserved. Usage starts with new samples.
+- Bound Image Builder download time and verify the pinned checksum before using either the primary download or the fallback mirror.
+
 # 0.9.2
 
 - Show one row per device on GL.iNet and LuCI. Replace the Sessions tab, view selector, expandable counts and session summary card with device totals, relative last seen and average online time.

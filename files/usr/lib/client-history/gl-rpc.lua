@@ -25,6 +25,7 @@ local function range(method, args)
 end
 function M.devices() return query("devices", "{}") end
 function M.settings() return query("settings", "{}") end
+function M.traffic(args) return range("traffic",args) end
 function M.history(args) return range("history", args) end
 function M.observations(args) return range("observations", args) end
 function M.set_settings(args)
@@ -59,7 +60,7 @@ function M.device_history(a)
 end
 function M.manage(a)
     if type(a)~="table" or type(a.op)~="string" or not a.op:match("^[a-z]+$") or #a.op>16 or
-       type(a.arg)~="string" or #a.arg>16500 or a.arg:find("[^a-zA-Z0-9+,=/_%-]") then
+       type(a.arg)~="string" or #a.arg>16500 or a.arg:find("[^a-zA-Z0-9+,=/._%-]") then
         return {error="Invalid management request"}
     end
     return query("manage",string.format('{"op":"%s","arg":"%s"}',a.op,a.arg))

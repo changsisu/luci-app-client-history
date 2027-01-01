@@ -7,7 +7,7 @@ function mountHistory(root,request) {
   const nominal=x=>x||'—';
   const blank=()=>({q:'',ip:'',mac:'',link:'',state:'',category:'',flag:''});
   const rows=r=>Array.isArray(r.rows)?r.rows:[];
-  let received=0;
+  let received=0,metric='seconds',traffic=[],overviewTraffic,cycleDay=1,cellDevice='auto',meters='';
   const defaultOrder=()=>[{key:'status',desc:true},{key:'duration',desc:true}];
   let order=defaultOrder();
   let clock,cal,info={},db=new Map(),sessions=[],events=[],retention=0,health={};
@@ -89,6 +89,9 @@ function mountHistory(root,request) {
       const first=shift(today,1-n);
       presets.append(btn(n===1?'Today':n+' days',()=>setRange(first,today),from===first&&to===today?'chosen':''));
     }
+    billingCycles(today,cycleDay).forEach(([a,b],i)=>{
+      presets.append(btn(i?'Previous cycle':'Current cycle',()=>setRange(a,b),from===a&&to===b?'chosen':'', ''));
+    });
     const month=input('month',from.slice(0,7),()=>{});
     month.setAttribute('aria-label','Calendar month');
     month.max=today.slice(0,7);month.min='2024-01';
@@ -136,6 +139,7 @@ function mountHistory(root,request) {
   }
   function exportRows(data,kind) {
     const fields=kind==='totals'?['name','mac','iface','ip','duration_seconds','sessions','state','first_in_range','last_in_range']:['name','mac','ip','iface','state','start','last_seen','ended','reason','seen','source','rx','tx','first_observed','last_observed','moves'];
+    if(kind==='totals'||kind==='devices')fields.push('download_bytes','upload_bytes','total_bytes');
     const lines=data.map(r=>fields.map(k=>csvCell(k==='name'?name(r):r[k])).join(','));
     const a=e('a');a.href=URL.createObjectURL(new Blob([[fields.join(',')].concat(lines).join('\r\n')],{type:'text/csv;charset=utf-8'}));
     a.download='client-history-'+kind+'-'+from+'-'+to+'.csv';document.body.append(a);a.click();a.remove();
@@ -202,21 +206,71 @@ function mountHistory(root,request) {
     return content;
   }
   function usage(days,individual=false){
-    const chart=e('div','bars');
-    const max=Math.max(1,...days.map(d=>d.seconds));
-    for(const d of days){
+    const t=individual?trafficTotals(traffic.filter(r=>r.client===detail)):overviewTraffic;
+    const mode=individual&&metric==='cell'?'data':metric;
+    const options=[['seconds','Time online'],['data','Data usage'],['rx','Download'],['tx','Upload']];
+    if(!individual)options.push(['cell','Cellular WAN']);
+    const picker=select(options,mode,v=>{metric=v;selection=null;page=0;draw();});
+    picker.setAttribute('aria-label','Daily usage metric');
+    const chart=e('div','bars'),time=mode==='seconds',cell=mode==='cell';
+    const items=days.map(d=>{
+      const amount=(cell?t.cell:t.days).get(d.day);
+      const value=time?d.seconds:amount?.[cell?'data':mode];
+      return {d,amount,value};
+    });
+    const max=Math.max(1,...items.map(r=>r.value||0));
+    for(const {d,amount,value} of items){
       const fill=e('span','bar-fill');
-      fill.style.height=100*d.seconds/max+'%';
-      const column=e('div','bar-col',muted(d.seconds?duration(d.seconds):'—'),e('div','bar-track',fill),muted(d.day.slice(5).replace('-','/')));
-      const text=d.day+' · '+duration(d.seconds);
+      fill.style.height=100*(value||0)/max+'%';
+      if(!time){
+        fill.classList.add('stacked');
+        if(amount&&value){
+          for(const key of ['tx','rx']){
+            if(mode==='rx'&&key==='tx'||mode==='tx'&&key==='rx')continue;
+            const part=e('span','bytes-'+key);
+            part.style.height=100*amount[key]/value+'%';
+            fill.append(part);
+          }
+        }
+      }
+      const caption=time?(value?duration(value):'—'):byteLabel(value);
+      const column=e('div','bar-col',muted(caption),e('div','bar-track',fill),muted(d.day.slice(5).replace('-','/')));
+      const text=d.day+' · '+(time?duration(value):amount?caption+' · Download '+byteLabel(amount.rx)+' · Upload '+byteLabel(amount.tx):'No sample');
       const bar=btn(column,()=>{
         if(individual){focusDay=d.day;draw();}
         else {selection=selection===d.day?null:d.day;page=0;draw();}
       },'usage-bar'+((individual?focusDay:selection)===d.day?' chosen':''),text);
+      bar.disabled=cell||(!time&&value==null);
       chart.append(bar);
     }
-    return panel(title('Daily usage'),muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter devices.'),chart,
-      muted(days.length?'Tallest bar · '+duration(Math.max(...days.map(d=>d.seconds))):''));
+    const legend=row(e('span','legend-rx','● Download'),e('span','legend-tx','● Upload'),muted('— No measurement'));
+    const summary=time?muted('Tallest bar · '+duration(Math.max(0,...days.map(d=>d.seconds)))):
+      cell?muted('Cellular WAN · '+byteLabel(t.mobile)+' · Whole interface, independent of device filters.'):
+      e('div','usage-totals',
+        stat('Total data',byteLabel(t.data),'Measured devices'),
+        stat('Download',byteLabel(t.rx),'Received by clients'),
+        stat('Upload',byteLabel(t.tx),'Sent by clients'),
+        stat('Daily average',byteLabel(t.days.size?t.data/t.days.size:null),t.days.size+' measured days'),
+        stat('Highest usage day',t.peak?.[0]||'—',byteLabel(t.peak?.[1].data)),
+        !individual&&stat('Top device',t.leader?name({mac:t.leader[0]}):'—',byteLabel(t.leader?.[1].data)));
+    return panel(between(title('Daily usage'),picker),
+      time?muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter devices.'):legend,
+      chart,summary,!time&&!cell&&muted(t.sources.size?'Sources · '+[...t.sources].join(', ')+' · Wi-Fi can include local transfers.':'No measured device traffic in these dates. Tracking requires two compatible readings.'));
+  }
+  function attachTraffic(groups,records,includeMissing=false){
+    const amounts=trafficTotals(records).clients;
+    if(includeMissing){
+      const known=new Set(groups.map(g=>g.mac));
+      for(const mac of amounts.keys())if(!known.has(mac)&&db.has(mac)){
+        const d=current(mac);
+        groups.push({mac,rows:[],seconds:0,liveEnd:0,latest:{...d,last_seen:0}});
+      }
+    }
+    for(const g of groups)g.bytes=amounts.get(g.mac);
+    return groups;
+  }
+  function byteFields(g){
+    return {download_bytes:g.bytes?.rx,upload_bytes:g.bytes?.tx,total_bytes:g.bytes?.data};
   }
   function timeline(days){
     const day=days.find(d=>d.day===focusDay)||days[days.length-1];
@@ -264,7 +318,7 @@ function mountHistory(root,request) {
     const seconds=total(node.group);
     node.textContent=span(seconds);
   }
-  const columns={status:'Status',duration:'Time online',device:'Device',connection:'Connection',ip:'IP address',seen:'Last seen',favourite:'Favourite'};
+  const columns={status:'Status',duration:'Time online',device:'Device',connection:'Connection',ip:'IP address',seen:'Last seen',favourite:'Favourite',data:'Total data',rx:'Download',tx:'Upload'};
   function lastSeen(g){
     const d=current(g.mac);
     return d.last_observed||g.latest.last_seen||0;
@@ -283,12 +337,13 @@ function mountHistory(root,request) {
     const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
     const values=new Map(groups.map(g=>{
       const d=current(g.mac);
-      return [g,{status:rank[d.state]||0,duration:total(g),device:name(g),seen:lastSeen(g),
+      return [g,{rx:g.bytes?.rx,tx:g.bytes?.tx,data:g.bytes?.data,status:rank[d.state]||0,duration:total(g),device:name(g),seen:lastSeen(g),
         connection:connection(g.latest.iface).textContent,ip:g.latest.ip||'',favourite:+!!d.favourite}];
     }));
     return groups.sort((a,b)=>{
       for(const {key,desc} of order){
         const x=values.get(a)[key],y=values.get(b)[key];
+        if(x==null||y==null){if(x===y)continue;return x==null?1:-1;}
         const cmp=typeof x==='number'?x-y:collator.compare(x,y);
         if(cmp)return desc?-cmp:cmp;
       }
@@ -318,11 +373,11 @@ function mountHistory(root,request) {
     return bar;
   }
   function groupTable(groups){
-    return table(['Device','Connection','IP address','Time online','Last seen','Status'],groups,g=>{
+    return table(['Device','Connection','IP address','Time online','Download','Upload','Total data','Last seen','Status'],groups,g=>{
       const duration=e('strong','total-time');
       duration.group=g;
       renderTotal(duration);
-      return [deviceLink(g),connection(g.latest.iface),g.latest.ip,duration,relativeSeen(g),badge(current(g.mac).state)];
+      return [deviceLink(g),connection(g.latest.iface),g.latest.ip,duration,byteLabel(g.bytes?.rx),byteLabel(g.bytes?.tx),byteLabel(g.bytes?.data),relativeSeen(g),badge(current(g.mac).state)];
     },40,true);
   }
   function outcome(r){
@@ -420,11 +475,11 @@ function mountHistory(root,request) {
     if(rangeKey!==from+to){body.append(e('div','empty','Loading activity…'));return;}
     if(tab==='Devices'){
       const byMac=new Map(deviceGroups(sessions,cal,null).map(g=>[g.mac,g]));
-      const groups=sortGroups(devices.map(d=>{
+      const groups=sortGroups(attachTraffic(devices.map(d=>{
         const g=byMac.get(d.mac);
         return {...(g||{mac:d.mac,seconds:0,liveEnd:0}),latest:{...g?.latest,iface:d.iface,ip:d.ip,last_seen:g?.latest.last_seen||0}};
-      }));
-      body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(groups.map(g=>current(g.mac)),'devices'))),
+      }),traffic));
+      body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(groups.map(g=>({...current(g.mac),...byteFields(g)})),'devices'))),
         sortControls(),muted('All known devices · Time online uses the selected dates. Filters use the latest connection.'),groupTable(groups)));
       return;
     }
@@ -436,6 +491,9 @@ function mountHistory(root,request) {
       return;
     }
     const found=sessions.filter(ok);
+    const ids=new Set([...devices,...found].map(r=>r.mac));
+    const measured=traffic.filter(r=>r.client==='CELL'||ids.has(r.client));
+    overviewTraffic=trafficTotals(measured);
     const stats=analyze(found,cal,selection);
     let allGroups;
     if(tab==='Overview'){
@@ -471,14 +529,19 @@ function mountHistory(root,request) {
     }
     const list=stats.selected;
     const picked=typeof selection==='number'?weekdays[Math.floor(selection/24)]+' '+pad(selection%24)+':00':selection;
-    const groups=sortGroups(selection==null?allGroups:deviceGroups(list,cal,selection));
+    const daily=typeof selection==='string';
+    const samples=selection==null?measured:daily?measured.filter(r=>r.date===selection):[];
+    let devicesInRange=attachTraffic(selection==null?allGroups:deviceGroups(list,cal,selection),samples,selection==null||daily);
+    if(daily&&['rx','tx','data'].includes(metric))devicesInRange=devicesInRange.filter(g=>g.bytes?.[metric]>0);
+    const groups=sortGroups(devicesInRange);
     const exportCSV=()=>exportRows(groups.map(g=>({
-      mac:g.mac,iface:g.latest.iface,ip:g.latest.ip,duration_seconds:total(g),
+      ...byteFields(g),mac:g.mac,iface:g.latest.iface,ip:g.latest.ip,duration_seconds:total(g),
       sessions:g.rows.length,state:current(g.mac).state,first_in_range:g.first,last_in_range:g.last
     })),'totals');
     const box=panel(between(row(title('Devices · '+groups.length),
       picked?btn(picked+' ×',()=>{selection=null;page=0;draw();},'chosen'):null),
       btn('Export CSV',exportCSV,'primary')),sortControls(),
+      typeof selection==='number'?muted('Traffic totals are available by day only.'):muted('Device data covers whole days for matching devices across all connections. — means no measurement.'),
       muted('Time online excludes gaps. Wired activity is estimated. Select a device for its timeline and history.'),groupTable(groups));
     // Keep the search input mounted while typing and put matches before charts.
     if(tab==='Overview' && selection===null && Object.values(filters).some(v=>v.trim())){
@@ -672,6 +735,23 @@ function mountHistory(root,request) {
   }
   function drawSettings(){
     const h=health;
+    const cycle=select(Array.from({length:31},(_,i)=>i+1),cycleDay,()=>{editing=true;});
+    const cell=input('text',cellDevice,()=>{editing=true;},'auto, off or wwan0');
+    const billing=btn('Save billing cycle',async()=>{
+      const dev=cell.value.trim();
+      if(!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$/.test(dev)){message('Enter auto, off or a network device name.');return;}
+      try{
+        const result=await call('manage',{op:'billing',arg:cycle.value+','+dev});
+        if(!result.ok)throw Error();
+        cycleDay=Number(cycle.value);cellDevice=dev;editing=false;
+        message('Billing cycle saved.');
+      }catch(_){message('Could not save billing settings. Check admin access.');}
+    },'primary');
+    body.append(panel(title('Billing cycle and traffic'),
+      e('div','row filters gap',label('Cycle start day',cycle),label('Cellular interface',cell),billing),
+      muted('Router time · '+clock.zone+' · Short months use their last day. Current cycle ends today.'),
+      muted('Use auto for a single detected mobile interface, off to disable, or enter a Linux interface name such as wwan0.'),
+      muted('Detected counters · '+(meters||'Awaiting samples'))));
     const days=select([30,90,365,730],retention,()=>{editing=true;});
     const apply=btn('Apply',async()=>{
       const v=Number(days.value);
@@ -698,20 +778,26 @@ function mountHistory(root,request) {
       if(id!==seq||disposed)return;
       if(!devices.now)throw Error('Missing router time');
       const c=routerClock(devices.timezone||'UTC');
+      const lastToday=today;
       today=c.stamp(devices.now).slice(0,10);
       if(!from){from=shift(today,-6);to=today;}
       const dates=calendar(c,from,to);
       const args={start:dates.a,end:dates.b};
-      const [a,b,config]=await Promise.all([call('history',args),call('observations',args),retention?null:call('settings')]);
+      const [a,b,config,usageData]=await Promise.all([call('history',args),call('observations',args),call('settings'),call('traffic',args).catch(()=>null)]);
       if(id!==seq||disposed)return;
       const first=!cal;
       clock=c;cal=dates;rangeKey=from+to;
       received=performance.now();info=devices;health=info.health||{};stale=!info.last_poll||info.now-info.last_poll>3*(health.poll||15);
       db=new Map(rows(info).map(r=>[r.mac,{...r,state:stale?'unknown':r.state||(r.online?'online':'offline')}]));
       sessions=rows(a);events=rows(b);
-      if(config)retention=Number((rows(config)[0]||{}).retention)||0;
-      notice='';loading=false;
-      if(first)controls();
+      const settings=rows(config)[0]||{},previousDay=cycleDay;
+      retention=Number(settings.retention)||0;cycleDay=Number(settings.start_day)||1;
+      cellDevice=settings.cell||'auto';meters=settings.meters||'';
+      const datesByStart=new Map(cal.days.map(d=>[d.a,d.day]));
+      traffic=usageData?rows(usageData).map(r=>({...r,date:datesByStart.get(r.day)||c.stamp(r.day).slice(0,10)})):[];
+      notice=!usageData?'Traffic accounting unavailable. Check the installed package.':traffic.length>=20001?'Traffic query limit reached. Choose a shorter range.':'';
+      loading=false;
+      if(first||previousDay!==cycleDay||lastToday!==today)controls();
       if(detail) {
         const mac=detail, token=++detailSeq;
         const result=await call('device_history',{mac,before:cursor[cursor.length-1]});
@@ -723,7 +809,7 @@ function mountHistory(root,request) {
     }catch(_){
       if(id!==seq||disposed)return;
       loading=false;stale=true;detail=null;detailSeq++;editing=false;
-      db.clear();sessions=[];events=[];past=[];info={};health={};cal=null;retention=0;
+      db.clear();sessions=[];events=[];traffic=[];past=[];info={};health={};cal=null;retention=0;
       body.replaceChildren();tools.replaceChildren();nav.replaceChildren();
       message('Unable to load Client History. Check the collector and admin session, then refresh.');
       draw();

@@ -21,14 +21,22 @@ with sync_playwright() as p:
   const sessions=[];
   for(let i=0;i<70;i++){let start=now-8000-i*7400; sessions.push({...devs[(i*7)%6],id:80-i,start,last_seen:start+(i%5+1)*1200,ended:start+6000,reason:'Disconnected'});}
   Object.assign(sessions[0],{start:now-15,last_seen:now,ended:null,reason:null,moves:'1798433990 wlan1 → wlan0'});
+  let billingDay=15;
   window.mock=async (f,a)=>{
     if(window.fail)throw Error('expired');
+    if(f==='traffic'){
+      const day=now-13*3600;
+      return {rows:[{client:devs[0].mac,day,source:'nlbwmon',rx:1000000,tx:500000},
+        {client:devs[1].mac,day:day-86400,source:'Wi-Fi wlan0',rx:0,tx:2000000},
+        {client:'CELL',day,source:'Cellular wwan0',rx:20000000,tx:1000000}].filter(r=>r.day>=a.start&&r.day<a.end)};
+    }
+    if(f==='manage'&&a.op==='billing'){billingDay=Number(a.arg.split(',')[0]);return {ok:true};}
     if(f==='manage')return a.op==='inspect'?{power:'auto',poll:15,flush:15,idle:120,detail:0,schedule:'off',preserved:1,integrity:1,backup:1,reclaim:0,summaries:0}:{ok:true};
     if(f==='set_profile'){const d=devs.find(d=>d.mac===a.mac);d.icon=a.icon;d.favourite=a.favourite;d.category=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));return {ok:true};}
     if(f==='set_alias'){const d=devs.find(d=>d.mac===a.mac);d.local_alias=decodeURIComponent(a.alias_hex.replace(/../g,h=>'%'+h));d.name=d.local_alias||d.hostname;return {ok:true};}
     if(f==='device_history') return {rows:sessions.filter(r=>r.mac===a.mac)};
     if(f==='history')return {rows:sessions.filter(r=>r.last_seen>=a.start&&r.start<a.end)};
-    return {devices:{now,timezone:'Asia/Singapore',health:{uptime:5000,elapsed:100,monitored:90,collector:'ok',imports:'ok',storage:'internal',persistence:'ok',poll:15,used_kb:432,max_mb:8,free_kb:54135,checkpoint:5,grace:90},last_poll:now-5,backend:'GL.iNet + Ethernet',rows:devs},observations:{rows:[]},settings:{rows:[{retention:365}]},set_settings:{ok:true}}[f]};
+    return {devices:{now,timezone:'Asia/Singapore',health:{uptime:5000,elapsed:100,monitored:90,collector:'ok',imports:'ok',storage:'internal',persistence:'ok',poll:15,used_kb:432,max_mb:8,free_kb:54135,checkpoint:5,grace:90},last_poll:now-5,backend:'GL.iNet + Ethernet',rows:devs},observations:{rows:[]},settings:{rows:[{retention:365,start_day:billingDay,cell:"auto"}]},set_settings:{ok:true}}[f]};
   window.$rpcRequest=async(k,[s,n,f,a])=>{if(s!=='sid'||n!=='clienthistory')throw Error();return mock(f,a)};
   }""")
   if platform=='GL':
@@ -56,6 +64,30 @@ with sync_playwright() as p:
    assert not page.locator('.summary-row').count()
    search.fill('')
    assert page.locator('.groups').bounding_box()['y'] > page.locator('.metrics').first.bounding_box()['y']
+  click('Current cycle')
+  assert page.get_by_label('Start date').input_value()=='2026-12-15'
+  click('Previous cycle')
+  assert page.get_by_label('Start date').input_value()=='2026-11-15'
+  assert page.get_by_label('End date').input_value()=='2026-12-14'
+  click('7 days')
+  metric=page.get_by_label('Daily usage metric')
+  metric.select_option('data')
+  assert page.locator('.usage-totals').get_by_text('3.5 MB',exact=True).count()
+  assert page.locator('.usage-bar').last.locator('.bytes-rx').count()
+  assert page.locator('.usage-bar').last.locator('.bytes-tx').count()
+  page.locator('.usage-bar').last.click()
+  assert page.locator('.summary-row').count()==1
+  click('2026-12-28 ×')
+  metric.select_option('cell')
+  assert page.get_by_text('Cellular WAN · 21 MB',exact=False).count()
+  metric.select_option('rx')
+  assert page.locator('.usage-bar').last.inner_text().startswith('1 MB')
+  metric.select_option('tx')
+  assert page.locator('.usage-bar').last.inner_text().startswith('500 KB')
+  metric.select_option('seconds')
+  page.get_by_label('Sort devices by').select_option('data')
+  assert page.locator('.summary-row').first.get_by_text('Studio tablet').count()
+  click('Reset sort')
   click('Hide Hourly heatmap')
   assert not page.locator('.tile').count()
   click('Show Hourly heatmap')
@@ -67,12 +99,12 @@ with sync_playwright() as p:
   assert page.locator('tbody tr').count()==6
   assert page.locator('h2 .tag').inner_text().startswith('v')
   assert not page.get_by_text('Wi-Fi association',exact=True).count()
-  assert page.locator('.summary-row').first.locator('td').count()==6
+  assert page.locator('.summary-row').first.locator('td').count()==9
   assert not page.get_by_role('button',name='Sessions',exact=True).count()
   assert not page.get_by_label('Session view').count()
   assert page.get_by_text('Average online time',exact=True).count()
   assert page.get_by_text('1 h ago',exact=True).count()
-  assert page.locator('.groups th').all_text_contents()==['Device','Connection','IP address','Time online','Last seen','Status']
+  assert page.locator('.groups th').all_text_contents()==['Device','Connection','IP address','Time online','Download','Upload','Total data','Last seen','Status']
   sort=page.get_by_label('Sort devices by')
   second=page.get_by_label('Sort priority 2')
   assert sort.input_value()=='status' and second.input_value()=='duration'
@@ -132,6 +164,7 @@ with sync_playwright() as p:
   with page.expect_download() as d:click('Export CSV')
   with open(d.value.path()) as f:
    totals=list(csv.DictReader(f))
+   assert sum(int(r['total_bytes'] or 0) for r in totals)==3500000
    assert len(totals)==6 and sum(int(r['sessions']) for r in totals)==70
    assert all(int(r['duration_seconds'])>0 for r in totals)
    assert [r['state'] for r in totals]==['online']*4+['offline']*2
@@ -153,7 +186,10 @@ with sync_playwright() as p:
   click('Save policy')
   page.get_by_text('Saved. Power changes',exact=False).wait_for()
   click('Settings')
-  page.locator('select').select_option('730')
+  page.get_by_label('Cycle start day').select_option('31')
+  click('Save billing cycle')
+  page.get_by_text('Billing cycle saved.').wait_for()
+  page.get_by_label('Keep history for (days)').select_option('730')
   click('Apply')
   page.get_by_text('Retention saved.').wait_for()
   page.set_viewport_size({'width':370,'height':760})

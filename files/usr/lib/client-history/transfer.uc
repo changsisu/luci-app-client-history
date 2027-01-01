@@ -22,6 +22,7 @@ let tables={
  wifi_events:'mac #seen iface event',
  aliases:'mac alias', archive:'mac period #seconds #count',
  profiles:'mac icon category #favourite', local_aliases:'mac alias',
+ traffic:'client #day source #rx #tx', billing:'#id #start_day cell',
  settings:'#id #interval #retention', policy:'#id power #poll #flush #idle #detail schedule'
 };
 let f=open(path,'r'), line, table, cols, done=false;
@@ -54,11 +55,11 @@ while ((line=f.read('line'))!=null) {
   }
   else {
    if (type(v)!="string" || length(v)>1024 || match(v,/[[:cntrl:]]/)) exit(1);
-   if (key=='mac' && !match(v,/^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/)) exit(1);
+   if ((key=='mac' || (key=='client' && v!='CELL')) && !match(v,/^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/)) exit(1);
    push(values,"CAST(X'"+hexenc(v)+"' AS TEXT)");
   }
  }
- print('INSERT INTO ',table,' VALUES(',join(',',values),');\n');
+ print(table=='billing'?'INSERT OR REPLACE INTO ':'INSERT INTO ',table,' VALUES(',join(',',values),');\n');
 }
 if (!done) exit(1);
 print("COMMIT;\nSELECT 'verified';\n");

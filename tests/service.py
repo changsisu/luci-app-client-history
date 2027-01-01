@@ -79,6 +79,8 @@ SQL
         assert call('set_settings',retention=9)['error']
         assert call('set_settings',retention=90)['ok']
         assert call('settings')['rows'][0]['retention']==90
+        assert call('settings')['rows'][0]['start_day']==1
+        assert call('traffic',start=1,end=10)['rows']==[]
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid,15)

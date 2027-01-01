@@ -179,3 +179,37 @@ function activity(rows,cal){
   }
   return {days,peak,at};
 }
+
+// Clamp each boundary independently, so a February cycle never shifts March.
+function billingCycles(today,day){
+  const [year,month]=today.split('-').map(Number);
+  const boundary=offset=>{
+    const last=new Date(Date.UTC(year,month+offset,0)).getUTCDate();
+    return new Date(Date.UTC(year,month-1+offset,Math.min(day,last))).toISOString().slice(0,10);
+  };
+  const index=boundary(0)>today?-1:0;
+  return [[boundary(index),today],[boundary(index-1),shift(boundary(index),-1)]];
+}
+function byteLabel(n){
+  if(n==null)return '—';
+  const units=['B','KB','MB','GB','TB','PB'];
+  let i=0;
+  while(n>=1000&&i<units.length-1){n/=1000;i++;}
+  return Number(n.toFixed(i?2:0))+' '+units[i];
+}
+function trafficTotals(records){
+  const clients=new Map(),days=new Map(),cell=new Map(),sources=new Set();
+  function add(map,key,r){
+    const item=map.get(key)||{rx:0,tx:0,data:0};
+    item.rx+=r.rx;item.tx+=r.tx;item.data=item.rx+item.tx;
+    map.set(key,item);
+  }
+  for(const r of records){
+    if(r.client==='CELL'){add(cell,r.date,r);continue;}
+    add(clients,r.client,r);add(days,r.date,r);sources.add(r.source);
+  }
+  const sum=(map,key)=>map.size?[...map.values()].reduce((n,item)=>n+item[key],0):null;
+  const top=map=>[...map.entries()].sort((a,b)=>b[1].data-a[1].data)[0];
+  return {clients,days,cell,sources,rx:sum(days,'rx'),tx:sum(days,'tx'),data:sum(days,'data'),
+    mobile:sum(cell,'data'),peak:top(days),leader:top(clients)};
+}

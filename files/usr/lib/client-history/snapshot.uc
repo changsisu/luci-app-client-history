@@ -29,7 +29,7 @@ function vendor() {
  }
  return true;
 }
-let uptime = {};
+let uptime = {}, stationBytes = {};
 function stationAge(mac, seconds) {
  if (type(seconds)=='int' && seconds>=0 && seconds<315360000)
   uptime[uc(mac)] = seconds;
@@ -43,7 +43,12 @@ function stationTimes(iface) {
  let mac;
  for (let line in split(output,'\n')) {
   let header = match(line,/^Station +([0-9A-Fa-f:]+)/);
-  if (header) mac=header[1];
+  if (header) {
+   mac=uc(header[1]);
+   if (match(mac,macPattern)) stationBytes[mac]={iface:iface};
+  }
+  let bytes=match(line,/^\s*(rx|tx) bytes:\s*([0-9]+)/);
+  if (mac && bytes && stationBytes[mac]) stationBytes[mac][bytes[1]]=bytes[2];
   let age = match(line,/^\s*connected time:\s*([0-9]+)\s+seconds/);
   if (mac && age && match(mac,macPattern)) stationAge(mac,int(age[1]));
  }
@@ -187,5 +192,75 @@ print("INSERT OR REPLACE INTO session_detail SELECT s.id,coalesce(nullif(v.iface
 print("UPDATE session_detail SET state=CASE WHEN ",coverage," THEN 'idle' ELSE 'unknown' END,missing=CASE WHEN ",coverage," THEN coalesce(missing,",now,") ELSE NULL END WHERE sid IN (SELECT id FROM sessions WHERE ended IS NULL AND mac NOT IN (SELECT mac FROM seen));\n");
 print("UPDATE sessions SET ended=last_seen,reason='disconnect grace elapsed' WHERE ended IS NULL AND id IN (SELECT sid FROM session_detail WHERE state='idle' AND missing<=",now-grace,");\n");
 print("UPDATE sessions SET ended=last_seen,reason='coverage lost' WHERE ended IS NULL AND last_seen<",now-3600," AND id IN (SELECT sid FROM session_detail WHERE state='unknown');\n");
+// Sample cumulative counters only. Keep the previous reading in tmpfs.
+function counter(v) {
+ if (type(v)=='string' && match(v,/^[0-9]{1,18}$/)) v=int(v,10);
+ return type(v)=='int' && v>=0 ? v : null;
+}
+function meter() {
+ let samples={};
+ function put(mac,source,down,up,generation) {
+  down=counter(down); up=counter(up);
+  if (samples[mac] || down==null || up==null) return;
+  samples[mac]=[source,down,up,generation||0];
+ }
+ if (gl) for (let m,d in clients) {
+  if (!d.online) continue;
+  put(m,'GL.iNet',d.total_rx,d.total_tx,0);
+  put(m,'GL.iNet',d.download_bytes,d.upload_bytes,0);
+  put(m,'GL.iNet',d.rx_bytes,d.tx_bytes,0);
+  put(m,'GL.iNet',d.rx,d.tx,0);
+ }
+ if (getenv('CH_NLBW')=='1') {
+  let p=popen('timeout 4 nlbw -c csv -g mac -o mac -q 2>/dev/null');
+  if (p) {
+   let data=p.read('all')||'';
+   if (p.close()==0) for(let line in split(data,'\n')) {
+    let f=match(line,/^([A-Fa-f0-9:]{17})[\t ,]+[0-9]+[\t ,]+([0-9]+)[\t ,]+[0-9]+[\t ,]+([0-9]+)[\t ,]+[0-9]+/);
+    if (f && match(f[1],macPattern) && f[1]!='00:00:00:00:00:00')
+     put(uc(f[1]),'nlbwmon',f[2],f[3],0);
+   }
+  }
+ }
+ for (let m,w in stationBytes) {
+  if (clients[m] && clients[m].online)
+   put(m,'Wi-Fi '+w.iface,w.tx,w.rx,uptime[m]!=null ? now-uptime[m] : 0);
+ }
+ let cell=getenv('CH_CELL')||'auto';
+ if (cell=='auto') {
+  let paths=[];
+  for (let path in glob(sys+'*')) {
+   let dev=pop(split(path,'/'));
+   if (match(dev,/^(wwan|rmnet_data|rmnet|mhi_hwip)[0-9]+$/)) push(paths,dev);
+  }
+  cell=length(paths)==1?paths[0]:'off';
+ }
+ if (cell!='off' && match(cell,/^[A-Za-z0-9_][a-zA-Z0-9_.-]{0,14}$/)) {
+  let dir=sys+cell+'/';
+  put('CELL','Cellular '+cell,trim(readfile(dir+'statistics/rx_bytes')||''),trim(readfile(dir+'statistics/tx_bytes')||''),int(readfile(dir+'ifindex')||'0'));
+ }
+ let date=localtime(now);
+ let day=timelocal({year:date.year,mon:date.mon,mday:date.mday,hour:0,min:0,sec:0,isdst:-1});
+ if (!day || day>now) return;
+ print('CREATE TEMP TABLE readings(client TEXT PRIMARY KEY,source TEXT,rx INTEGER,tx INTEGER,gen INTEGER);\n');
+ for(let m,v in samples)
+  print('INSERT INTO readings VALUES(',q(m),',',q(v[0]),',',v[1],',',v[2],',',v[3],');\n');
+ // Ignore stale, reset or switched counters. Divide a midnight interval
+ // proportionally, assigning the rounding remainder to the earlier day.
+ print("DELETE FROM readings WHERE client!='CELL' AND client NOT IN (SELECT mac FROM devices);\n");
+ print("CREATE TEMP TABLE increments AS SELECT r.client,r.source,c.day AS prior,c.seen,r.rx-c.rx AS down,r.tx-c.tx AS up FROM readings r JOIN meter_base c USING(client,source) WHERE c.seen<",now," AND c.seen>=",now-300," AND c.day<=",day," AND r.rx>=c.rx AND r.tx>=c.tx AND (r.gen=c.gen OR (r.source LIKE 'Wi-Fi %' AND abs(r.gen-c.gen)<=2));\n");
+ let frac='(1.0*('+now+'-'+day+')/('+now+'-seen))';
+ for(let prior in [true,false]) {
+  let values=[];
+  for(let key in ['down','up']) {
+   let part='CAST('+key+'*'+frac+' AS INTEGER)';
+   push(values,prior?key+'-'+part:'CASE WHEN prior='+day+' THEN '+key+' ELSE '+part+' END');
+  }
+  print("INSERT INTO traffic SELECT client,",prior?'prior':day,",source,",join(',',values)," FROM increments WHERE ",prior?'prior<'+day:'1'," AND (down+up>0 OR client='CELL' OR client IN (SELECT mac FROM seen)) ON CONFLICT(client,day,source) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx WHERE excluded.rx+excluded.tx>0;\n");
+ }
+ print('DELETE FROM meter_base; INSERT INTO meter_base SELECT *,',now,',',day,' FROM readings; DROP TABLE readings; DROP TABLE increments;\n');
+ print("DELETE FROM traffic WHERE day<",day,"-(SELECT retention*86400 FROM settings WHERE id=1);\n");
+}
+if (getenv('CH_METER')=='1') meter();
 print('DELETE FROM wifi_events WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\n');
 print('DELETE FROM sessions WHERE NOT EXISTS(SELECT 1 FROM policy WHERE detail>0) AND ended IS NOT NULL AND ended<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nDELETE FROM observations WHERE seen<',now,'-(SELECT retention*86400 FROM settings WHERE id=1);\nCOMMIT;\n');

@@ -1,8 +1,8 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds,activity,duration,manufacturer}=
+const {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds,activity,duration,manufacturer,billingCycles,byteLabel,trafficTotals}=
   new Function(fs.readFileSync('ui/metrics.js','utf8')+
-  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds,activity,duration,manufacturer};')();
+  '\nreturn {routerClock,calendar,shift,analyze,network,matches,hexName,csvCell,deviceGroups,totalSeconds,activity,duration,manufacturer,billingCycles,byteLabel,trafficTotals};')();
 const c=routerClock('Asia/Singapore');
 assert.equal(c.stamp(1798434000),'2026-12-28 13:00:00');
 const ny=routerClock('America/New_York');
@@ -59,3 +59,11 @@ assert.deepEqual(data80.days.map(d=>d.seconds),[40,35]);
 assert.equal(duration(3632),'1h 32s');
 assert.equal(duration(0),'0s');
 assert.equal(manufacturer({mac:'02:00:00:00:00:00',manufacturer:'Test'}),'Private / local MAC');
+
+assert.deepEqual(billingCycles('2028-03-01',31),[['2028-02-29','2028-03-01'],['2028-01-31','2028-02-28']]);
+assert.deepEqual(billingCycles('2027-01-01',15),[['2026-12-15','2027-01-01'],['2026-11-15','2026-12-14']]);
+assert.deepEqual(billingCycles('2027-03-31',31)[1],['2027-02-28','2027-03-30']);
+assert.equal(byteLabel(null),'—');assert.equal(byteLabel(0),'0 B');
+const totals=trafficTotals([{client:'a',date:'d',rx:1,tx:2},{client:'a',date:'d',rx:3,tx:4},{client:'CELL',date:'d',rx:15,tx:20}]);
+assert.equal(totals.data,10);assert.equal(totals.mobile,35);
+console.log('PASS: short months, year rollover, traffic aggregation and cellular isolation');

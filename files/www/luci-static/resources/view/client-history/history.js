@@ -5,7 +5,7 @@
 return view.extend({
   render:function(){
     const root=document.createElement('section');
-    const methods={manage:["op","arg"],devices:[],settings:[],history:['start','end'],observations:['start','end'],
+    const methods={manage:["op","arg"],devices:[],settings:[],traffic:['start','end'],history:['start','end'],observations:['start','end'],
       set_settings:['retention'],set_profile:["mac","alias_hex","icon","favourite"],set_alias:['mac','alias_hex'],device_history:['mac','before']};
     const calls={};
     for(const method of Object.keys(methods)){

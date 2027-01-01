@@ -30,5 +30,7 @@ assert(m.set_profile({mac=mac,alias_hex='4142',icon='phone',favourite=1}).ok)
 assert(m.set_profile({mac=mac,alias_hex='4142',icon="bad'",favourite=0}).error)
 assert(m.manage({op="inspect",arg=""}).ok)
 assert(m.manage({op="put",arg="bad'"}).error)
+assert(m.traffic({start=1,["end"]=86400}).ok)
+assert(m.traffic({start=1,["end"]=9999999}).error)
 io.popen=old
 print('PASS: SDK4 RPC method routing and input checks')

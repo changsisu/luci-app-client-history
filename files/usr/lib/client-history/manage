@@ -7,9 +7,9 @@ MOUNT_ID=$(cat "$RUN/mount-id" 2>/dev/null)
 OP=$1
 ARG=$2
 LIMIT=$((MAX*1048576/$(sqlite3 -readonly "$DB" 'PRAGMA page_size;')))
-HISTORY="devices sessions session_detail session_changes observations wifi_events aliases archive"
+HISTORY="devices sessions session_detail session_changes observations wifi_events aliases archive traffic"
 PROFILES="profiles local_aliases"
-CONFIG="settings policy"
+CONFIG="settings policy billing"
 ALL="$HISTORY $PROFILES $CONFIG"
 B=$RUN/transfer
 mkdir "$RUN/admin.lock" 2>/dev/null || fail 'Another operation is running'
@@ -36,13 +36,13 @@ bundle() {
  rm -f "$B/source"
  hash=$(digest "$B/data.gz")
  [ "${#hash}" = 64 ] || return 1
- printf 'CH9 %s %s %s %s\n' "$hash" "$(date +%s)" "${fw:-unknown}" '0.9.2' > "$B/out" &&
+ printf 'CH9 %s %s %s %s\n' "$hash" "$(date +%s)" "${fw:-unknown}" '0.9.3' > "$B/out" &&
  cat "$B/data.gz" >> "$B/out" && rm "$B/data.gz"
 }
 preview() {
  read -r magic hash when fw version < "$B/in"
  [ "$magic" = CH9 ] || return 1
- case "$version" in 0.9.0|0.9.1|0.9.2) ;; *) return 1;; esac
+ case "$version" in 0.9.0|0.9.1|0.9.2|0.9.3) ;; *) return 1;; esac
  case "$when" in ''|*[!0-9]*|???????????*) return 1;; esac
  case "$fw" in ''|*[!a-zA-Z0-9._-]*) return 1;; esac
  tail -n +2 "$B/in" > "$B/data.gz" || return 1
@@ -118,6 +118,10 @@ END
   sqlite3 -json "$DB" "SELECT $scheduled scheduled,$keep preserved,$integrity integrity,$backup backup,$rollback rollback,
    coalesce(power,'$default') power,coalesce(poll,$POLL) poll,coalesce(flush,$FLUSH) flush,coalesce(idle,$idle) idle,coalesce(detail,0) detail,coalesce(schedule,'off') schedule,
    (SELECT count(*) FROM archive) summaries,(SELECT page_size*freelist_count/1024 FROM pragma_page_size,pragma_freelist_count) reclaim FROM settings LEFT JOIN policy USING(id);" | sed 's/^\[//;s/\]$//';;
+ billing)
+  echo "$ARG" | grep -Eq '^([1-9]|[12][0-9]|3[01]),[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$' || fail 'Invalid billing settings'
+  write_db "UPDATE billing SET start_day=${ARG%,*},cell='${ARG#*,}' WHERE id=1;" || fail 'Could not save billing settings'
+  touch "$RUN/dirty"; ok;;
  policy)
   echo "$ARG" | grep -Eq '^(custom|auto|performance|balanced|battery),[0-9]{1,2},[0-9]{1,2},[0-9]{1,3},(0|30|90),(off|daily|weekly)$' || fail 'Invalid policy'
   IFS=, read -r p n m i d s <<END
@@ -186,7 +190,7 @@ END
   {
    echo "ATTACH '$B/stage' AS src; BEGIN IMMEDIATE;"
    for t in $tables; do echo "DELETE FROM main.$t; INSERT INTO main.$t SELECT * FROM src.$t;"; done
-   case " $tables " in *' sessions '*) echo "DELETE FROM association; UPDATE sessions SET ended=last_seen,reason='backup restored' WHERE ended IS NULL;";; esac
+   case " $tables " in *' sessions '*) echo "DELETE FROM meter_base; DELETE FROM association; UPDATE sessions SET ended=last_seen,reason='backup restored' WHERE ended IS NULL;";; esac
    echo 'COMMIT;'
   } | write_db || fail 'Restore rejected'
   touch "$RUN/dirty"; rm -f "$B/stage"

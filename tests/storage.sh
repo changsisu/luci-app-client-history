@@ -28,7 +28,11 @@ SQL
 [ "$(sqlite3 "$DB" 'SELECT count(*) FROM devices')" = 1 ]
 write_db "INSERT INTO sessions VALUES(2,'A',4,5,NULL,NULL); INSERT INTO session_detail VALUES(2,'lan1','192.168.8.10','lan','online',NULL);"
 [ "$(sqlite3 "$DISK" 'SELECT count(*) FROM sessions')" = 1 ]
+write_db "INSERT INTO traffic VALUES('CELL',1800000000,'Cellular wwan0',3000000000,8); INSERT INTO meter_base VALUES('CELL','Cellular wwan0',3000000000,8,1,1800000010,1800000000); UPDATE billing SET start_day=31;"
 checkpoint
+[ "$(sqlite3 "$DISK" 'SELECT rx FROM traffic;')" = 3000000000 ]
+[ "$(sqlite3 "$DISK" 'SELECT count(*) FROM meter_base;')" = 0 ]
+[ "$(sqlite3 "$DISK" 'SELECT start_day FROM billing;')" = 31 ]
 [ "$(sqlite3 "$DISK" 'SELECT count(*) FROM sessions')" = 2 ]
 before=$(sha256sum "$DISK")
 checkpoint

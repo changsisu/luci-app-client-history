@@ -80,6 +80,10 @@ health() {
 }
 initial_size=$(size_kb "$DB")
 initial_up=$(uptime_seconds)
+METER_NEXT=0
+CH_NLBW=0
+if command -v nlbw >/dev/null && command -v timeout >/dev/null; then CH_NLBW=1; fi
+export CH_NLBW CH_CELL CH_METER
 SAVE=pending
 IMPORT=ok
 while :; do
@@ -111,11 +115,19 @@ EOF
    fi
    case "$POWER" in low|battery) NEXT=$((NOW+1800));; *) NEXT=$((NOW+300));; esac
   fi
+  CH_METER=0
+  if [ "$NOW" -ge "$METER_NEXT" ]; then
+   CH_METER=1
+   CH_CELL=$(sqlite3 -readonly "$DB" 'SELECT cell FROM billing WHERE id=1;')
+  fi
   if ! CH_START="$mode" "$LIB/snapshot" "$LAST" "$GRACE" > "$T" || ! grep -q '^COMMIT;' "$T"; then
    STATUS=discovery-failed
   elif ! write_db < "$T"; then
    STATUS=database-write-failed
   else
+   if [ "$CH_METER" = 1 ]; then
+    case "$POWER" in low|battery) METER_NEXT=$((NOW+120));; *) METER_NEXT=$((NOW+60));; esac
+   fi
    sample
    if grep -q '^INSERT INTO seen ' "$T"; then EMPTY=0
    elif [ "$EMPTY" = 0 ]; then EMPTY=$NOW; fi

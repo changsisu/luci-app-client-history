@@ -3,7 +3,7 @@ RUN=/tmp/client-history
 DB=$RUN/live.db
 fail(){ printf '{"rows":[],"error":"%s"}\n' "$1"; exit 0; }
 case "$1" in
- list) echo '{"manage":{"op":"","arg":""},"history":{"start":0,"end":0},"devices":{},"observations":{"start":0,"end":0},"settings":{},"set_profile":{"mac":"","alias_hex":"","icon":"","favourite":0},"set_alias":{"mac":"","alias_hex":""},"device_history":{"mac":"","before":0},"set_settings":{"retention":0}}';;
+ list) echo '{"manage":{"op":"","arg":""},"traffic":{"start":0,"end":0},"history":{"start":0,"end":0},"devices":{},"observations":{"start":0,"end":0},"settings":{},"set_profile":{"mac":"","alias_hex":"","icon":"","favourite":0},"set_alias":{"mac":"","alias_hex":""},"device_history":{"mac":"","before":0},"set_settings":{"retention":0}}';;
  call)
   [ -f "$DB" ] || fail 'Database not initialized'
   NOW=$(date +%s)
@@ -13,7 +13,7 @@ case "$1" in
     op=$(printf '%s' "$INPUT" | jsonfilter -e '@.op')
     arg=$(printf '%s' "$INPUT" | jsonfilter -e '@.arg')
     case "$op" in ''|scheduled|*[!a-z]*) fail 'Invalid command';; esac
-    case "$arg" in *[!a-zA-Z0-9+,=/_-]*) fail 'Invalid argument';; esac
+    case "$arg" in *[!a-zA-Z0-9+,=/._-]*) fail 'Invalid argument';; esac
     [ "${#arg}" -le 16500 ] || fail 'Oversized transfer'
     exec sh /usr/lib/client-history/manage "$op" "$arg";;
    set_alias|set_profile|device_history)
@@ -45,12 +45,15 @@ case "$1" in
     case "$B" in ''|*[!0-9]*) fail 'Invalid cursor';; esac
     [ "${#B}" -le 16 ] || fail 'Invalid cursor'
     SQL="SELECT s.id,s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,(SELECT group_concat(c.seen||' '||c.previous||' → '||c.current,char(10)) FROM session_changes c WHERE c.sid=s.id) moves,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.mac='$M' AND ($B=0 OR s.id<$B) ORDER BY s.id DESC LIMIT 201;";;
-   history|observations)
+   history|observations|traffic)
     A=$(printf '%s' "$INPUT" | jsonfilter -e '@.start' 2>/dev/null); B=$(printf '%s' "$INPUT" | jsonfilter -e '@.end' 2>/dev/null)
     if [ -z "$A" ] && [ -z "$B" ]; then A=$((NOW-366*86400)); B=$((NOW+86400)); fi
     case "$A:$B" in *[!0-9:]*|:*|*:) fail 'Invalid date range';; esac
     [ "${#A}" -le 10 ] && [ "${#B}" -le 10 ] && [ "$A" -lt "$B" ] && [ "$((B-A))" -le 73440000 ] || fail 'Invalid date range'
-    if [ "$2" = history ]; then
+    if [ "$2" = traffic ]; then
+     [ "$((B-A))" -le 2764800 ] || fail 'Select one month at a time'
+     SQL="SELECT client,day,source,rx,tx FROM traffic WHERE day>=$A AND day<$B ORDER BY day DESC LIMIT 20001;"
+    elif [ "$2" = history ]; then
      SQL="SELECT s.mac,coalesce(l.alias,nullif(a.alias,''),d.name) name,x.ip,coalesce(x.iface,'Unknown (legacy)') iface,x.state,(SELECT group_concat(c.seen||' '||c.previous||' → '||c.current,char(10)) FROM session_changes c WHERE c.sid=s.id) moves,s.start,s.last_seen,s.ended,s.reason FROM sessions s LEFT JOIN session_detail x ON x.sid=s.id LEFT JOIN devices d ON d.mac=s.mac LEFT JOIN aliases a ON a.mac=s.mac LEFT JOIN local_aliases l ON l.mac=s.mac WHERE s.start<$B AND s.last_seen>=$A ORDER BY s.start DESC LIMIT 20001;"
     else
      SQL="SELECT o.mac,coalesce(l.alias,nullif(a.alias,''),o.name) name,o.ip,o.iface,o.seen,o.rx,o.tx,'GL.iNet timestamp' source FROM observations o LEFT JOIN aliases a ON a.mac=o.mac LEFT JOIN local_aliases l ON l.mac=o.mac WHERE o.seen>=$A AND o.seen<$B UNION ALL SELECT e.mac,coalesce(l.alias,nullif(a.alias,''),d.name),d.ip,e.iface,e.seen,NULL,NULL,'hostapd '||e.event FROM wifi_events e LEFT JOIN devices d ON d.mac=e.mac LEFT JOIN aliases a ON a.mac=e.mac LEFT JOIN local_aliases l ON l.mac=e.mac WHERE e.seen>=$A AND e.seen<$B ORDER BY seen DESC LIMIT 20001;"
@@ -64,7 +67,7 @@ case "$1" in
      VENDOR="(SELECT company FROM oui.vendor WHERE prefix=substr(replace(d.mac,':',''),1,6))"
     fi
     SQL="${ATTACH}SELECT d.mac,$VENDOR manufacturer,p.icon,p.category,coalesce(p.favourite,0) favourite,d.name hostname,a.alias vendor_alias,l.alias local_alias,coalesce(l.alias,nullif(a.alias,''),d.name) name,d.ip,d.iface,d.native_time,d.known_since,active.start current_start,(SELECT since FROM association WHERE mac=d.mac) associated_since,coalesce(x.state,'offline') state,CASE WHEN x.state='online' THEN 1 ELSE 0 END online,(SELECT min(start) FROM sessions s WHERE s.mac=d.mac) first_observed,(SELECT max(last_seen) FROM sessions s WHERE s.mac=d.mac) last_observed FROM devices d LEFT JOIN profiles p ON p.mac=d.mac LEFT JOIN sessions active ON active.mac=d.mac AND active.ended IS NULL LEFT JOIN session_detail x ON x.sid=active.id LEFT JOIN aliases a ON a.mac=d.mac LEFT JOIN local_aliases l ON l.mac=d.mac ORDER BY name,d.mac;";;
-   settings) P=$(cat "$RUN/poll" 2>/dev/null); case "$P" in ''|*[!0-9]*) P=15;; esac; SQL="SELECT $P AS interval,retention FROM settings WHERE id=1;";;
+   settings) P=$(cat "$RUN/poll" 2>/dev/null); case "$P" in ''|*[!0-9]*) P=15;; esac; SQL="SELECT $P AS interval,retention,start_day,cell,(SELECT group_concat(DISTINCT source) FROM meter_base) AS meters FROM settings JOIN billing USING(id) WHERE id=1;";;
    set_settings)
     R=$(printf '%s' "$INPUT" | jsonfilter -e '@.retention' 2>/dev/null)
     case "$R" in 30|90|365|730) ;; *) fail 'Invalid retention';; esac

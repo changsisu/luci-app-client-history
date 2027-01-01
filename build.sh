@@ -60,13 +60,23 @@ tar xOf "$ipk" ./data.tar.gz | tar xzf - -C "$work/check"
 diff -r "$root" "$work/check"
 # Use the same host tool as OpenWrt's package-pack.mk.
 archive=openwrt-imagebuilder-25.12.0-x86-64.Linux-x86_64.tar.zst
+digest=9e37b624ee695cd19606ae9f1f4a34bdf5146e352289babe815c32d896035104
+verify_archive() { echo "$digest  $source_file" | sha256sum -c -; }
 if [[ -n ${IMAGEBUILDER_ARCHIVE:-} ]]; then
   source_file=$IMAGEBUILDER_ARCHIVE
+  verify_archive
 else
   source_file=$work/imagebuilder.tar.zst
-  curl -fsSL --retry 3 "https://downloads.openwrt.org/releases/25.12.0/targets/x86/64/$archive" -o "$source_file"
+  for base in https://downloads.openwrt.org https://mirrors.cicku.me/openwrt; do
+    echo "Downloading OpenWrt Image Builder from $base"
+    if curl -fsSL --connect-timeout 15 --max-time 100 --speed-time 30 --speed-limit 32768 \
+        "$base/releases/25.12.0/targets/x86/64/$archive" -o "$source_file" && verify_archive; then
+      break
+    fi
+    rm -f "$source_file"
+  done
+  [[ -f "$source_file" ]] || { echo 'No verified Image Builder available' >&2; exit 1; }
 fi
-echo "9e37b624ee695cd19606ae9f1f4a34bdf5146e352289babe815c32d896035104  $source_file" | sha256sum -c -
 tar -xf "$source_file" -C "$work" --strip-components=1
 h=$work/staging_dir/host
 deps="$(field Depends | tr -d ',') luci-base iw rpcd-mod-iwinfo"

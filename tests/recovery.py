@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run("storage","ram,,1025,2048",True)
     run('policy','battery,30,30,120,30,off')
     run('policy','battery,1,30,120,30,off',True)
+    run('billing','31,wwan0')
+    run('billing','32,wwan0',True)
+    con.executescript("INSERT INTO traffic VALUES('CELL',1800000000,'Cellular wwan0',12000000000,123);")
     bundle=run('prepare')
     blob=b''.join(base64.b64decode(run('get',bundle['ticket']+','+str(i))['data']) for i in range(0,bundle['bytes'],12288))
     def upload(data,bad=False):
@@ -35,13 +38,16 @@ with tempfile.TemporaryDirectory() as tmp:
             run('put',f'{t},{i},'+base64.b64encode(data[i:i+150]).decode())
         return run('preview',t,bad)
     upload(blob[:-1],True)
-    assert blob.splitlines()[0].endswith(b' 0.9.2')
-    assert upload(blob.replace(b' 0.9.2\n',b' 0.9.0\n',1))['version']=='0.9.0'
-    assert upload(blob.replace(b' 0.9.2\n',b' 0.9.1\n',1))['version']=='0.9.1'
+    assert blob.splitlines()[0].endswith(b' 0.9.3')
+    assert upload(blob.replace(b' 0.9.3\n',b' 0.9.0\n',1))['version']=='0.9.0'
+    assert upload(blob.replace(b' 0.9.3\n',b' 0.9.1\n',1))['version']=='0.9.1'
+    assert upload(blob.replace(b' 0.9.3\n',b' 0.9.2\n',1))['version']=='0.9.2'
     ticket=upload(blob)['ticket']
     con.executescript("DELETE FROM local_aliases;")
     run('restore','wrong,full',True)
     run('restore',ticket+',full')
+    assert con.execute('SELECT start_day,cell FROM billing').fetchone()==(31,'wwan0')
+    assert con.execute('SELECT rx FROM traffic').fetchone()==(12000000000,)
     assert con.execute('SELECT alias FROM local_aliases').fetchone()==('Desk',)
     run('undo')
     assert not con.execute('SELECT * FROM local_aliases').fetchall()

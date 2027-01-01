@@ -95,3 +95,34 @@ collect(t+420,t+406,radio={'clients':{}},startup='resume')
 assert not rows(q)
 assert rows('select reason from sessions order by id')==[('new association',),('router reboot or cold restore',),('observation gap',),('collector restarted',)]
 print('PASS: resume, association age, roaming, reboot, monitoring gaps and absent clients')
+
+# Traffic is independent of session duration. Use the same fixtures for both runtimes.
+os.environ.update(CH_METER='1',CH_CELL='auto',TZ='UTC')
+db.executescript('DELETE FROM traffic; DELETE FROM meter_base;')
+mid=(t//86400+1)*86400
+cell=root/'wwan0/statistics'
+cell.mkdir(parents=True)
+(cell.parent/'ifindex').write_text('8')
+def sample(at,rx,tx,wan,gl=None):
+    (cell/'rx_bytes').write_text(str(wan))
+    (cell/'tx_bytes').write_text(str(wan*2))
+    collect(at,at-60,gl=gl,dump=f'Station {wifi} (on wlan0)\n rx bytes: {rx}\n tx bytes: {tx}\n')
+sample(mid-30,100,200,1000)
+assert not rows('SELECT * FROM traffic')
+sample(mid+30,300,600,1300)
+assert rows("SELECT rx,tx FROM traffic WHERE client='CELL' ORDER BY day")==[(150,300)]*2,rows('SELECT * FROM traffic')
+assert rows("SELECT rx,tx FROM traffic WHERE source='Wi-Fi wlan0' ORDER BY day")==[(200,100)]*2
+sample(mid+90,1,2,0)
+sample(mid+150,11,22,10)
+assert rows("SELECT sum(rx),sum(tx) FROM traffic WHERE client!='CELL'")==[(420,210)]
+for i in range(2):
+    sample(mid+210+i*60,500,600,20,{'clients':{wifi:{'online':True,'total_rx':str(2000+100*i),'total_tx':300+i,'rx':20,'tx':5}}})
+assert rows("SELECT rx,tx FROM traffic WHERE source='GL.iNet'")==[(100,1)]
+os.environ.update(CH_NLBW='1',PATH=str(root)+':'+os.environ['PATH'])
+(root/'nlbw').write_text('#!/bin/sh\ncat '+str(root/'nlbw.csv')+'\n')
+(root/'nlbw').chmod(0o755)
+for i in range(2):
+    (root/'nlbw.csv').write_text(f'mac conns rx_bytes rx_pkts tx_bytes tx_pkts\n{wifi} 1 {1000+i} 20 {200+2*i} 4\n')
+    sample(mid+330+i*60,500,600,30)
+assert rows("SELECT rx,tx FROM traffic WHERE source='nlbwmon'")==[(1,2)]
+print('PASS: midnight, cellular, reset, GL, Wi-Fi, nlbwmon and source changes')

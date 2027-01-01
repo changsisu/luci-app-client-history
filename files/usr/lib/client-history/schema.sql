@@ -35,4 +35,13 @@ CREATE TABLE IF NOT EXISTS policy(
  schedule TEXT NOT NULL CHECK(schedule IN ('off','daily','weekly'))
 );
 CREATE TABLE IF NOT EXISTS archive(mac TEXT NOT NULL,period TEXT NOT NULL,seconds INTEGER NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(mac,period));
-PRAGMA user_version=9;
+CREATE TABLE IF NOT EXISTS traffic(
+ client TEXT NOT NULL,day INTEGER NOT NULL,source TEXT NOT NULL,
+ rx INTEGER NOT NULL CHECK(rx>=0),tx INTEGER NOT NULL CHECK(tx>=0),PRIMARY KEY(client,day,source)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS traffic_day ON traffic(day);
+CREATE TABLE IF NOT EXISTS billing(id INTEGER PRIMARY KEY CHECK(id=1),start_day INTEGER NOT NULL CHECK(start_day BETWEEN 1 AND 31),cell TEXT NOT NULL CHECK(length(cell) BETWEEN 1 AND 15 AND cell NOT GLOB '*[^a-zA-Z0-9_.-]*'));
+INSERT OR IGNORE INTO billing VALUES(1,1,'auto');
+-- Not checkpointed or exported. The first poll after a cold start is a baseline.
+CREATE TABLE IF NOT EXISTS meter_base(client TEXT PRIMARY KEY,source TEXT,rx INTEGER,tx INTEGER,gen INTEGER,seen INTEGER,day INTEGER);
+PRAGMA user_version=10;

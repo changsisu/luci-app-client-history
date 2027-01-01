@@ -4,7 +4,7 @@
     "read": {
       "ubus": {
         "client-history": [
-          "history",
+          "history","traffic",
           "devices",
           "observations",
           "settings",

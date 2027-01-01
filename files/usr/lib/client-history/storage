@@ -85,7 +85,7 @@ prepare() {
  [ ! -L "$RUN" ] || return 1
  if mounted && [ -s "$DISK" ]; then
   ver=$(sqlite3 -readonly "$DISK" "PRAGMA user_version;" 2>/dev/null || echo 0)
-  [ "${ver:-0}" -le 9 ] || return 1
+  [ "${ver:-0}" -le 10 ] || return 1
  fi
  if ! mounted; then
   [ "$MODE" = usb ] || return 1
@@ -151,7 +151,7 @@ checkpoint() {
  # before inserting replacements to respect the unique open-session index.
  {
   echo "ATTACH DATABASE '$DB' AS live; BEGIN IMMEDIATE;"
-  for pair in sessions:id devices:mac settings:id aliases:mac local_aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid session_changes:sid,seen profiles:mac policy:id archive:mac,period; do
+  for pair in sessions:id devices:mac settings:id aliases:mac local_aliases:mac observations:mac,seen wifi_events:mac,seen,iface,event session_detail:sid session_changes:sid,seen profiles:mac policy:id archive:mac,period traffic:client,day,source billing:id; do
    table=${pair%:*}; key=${pair#*:}
    echo "DELETE FROM main.$table WHERE ($key) NOT IN (SELECT $key FROM live.$table);"
    if [ "$table" = sessions ]; then
