@@ -71,6 +71,15 @@ with sync_playwright() as p:
   assert page.get_by_label('End date').input_value()=='2026-12-14'
   click('7 days')
   metric=page.get_by_label('Daily usage metric')
+  assert metric.input_value()=='combined'
+  day=page.locator('.usage-bar').last
+  assert day.locator('.online-fill').count()==1
+  assert day.locator('.bytes-rx').count() and day.locator('.bytes-tx').count()
+  assert 'Time online' in day.get_attribute('aria-label') and '1.5 MB' in day.inner_text()
+  assert page.locator('.usage-bar').first.is_enabled()
+  day.click()
+  assert page.locator('.summary-row').count()>1
+  click('2026-12-28 ×')
   metric.select_option('data')
   assert page.locator('.usage-totals').get_by_text('3.5 MB',exact=True).count()
   assert page.locator('.usage-bar').last.locator('.bytes-rx').count()

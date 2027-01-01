@@ -1,6 +1,6 @@
 # Client History for GL.iNet SDK4 and OpenWrt
 
-Client History 0.9.3 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
+Client History 0.9.4 records wired and Wi-Fi activity locally. It targets the GL.iNet Mudi 7 with 23.05.4 and standard OpenWrt 25.12. The package preserves existing sessions and adds a separate local alias table. Live router validation is pending.
 
 ## Dashboard
 
@@ -31,7 +31,7 @@ The bundled ui/oui.tsv.gz snapshot contains 40,773 globally administered unicast
 
 Open **Settings → Billing cycle and traffic**. The start day defaults to 1 and accepts 1–31. A day beyond the end of a month falls on that month's last day. Current cycle runs through today. Previous cycle uses the complete prior interval. Dates follow router time. Changing the cycle regroups existing daily totals without clearing them.
 
-**Daily usage** offers Time online, Data usage (stacked download and upload), Download, Upload and a separate Cellular WAN graph. Data summaries show measured totals, average per measured day, highest day and top client. Choose a client traffic bar to show devices with positive traffic for that metric on that date. Device details include the same four client metrics. Tables and CSV include download, upload and combined data. Values use decimal units and CSV uses bytes. Sorting still defaults to status and time online.
+**Daily usage** defaults to **Time + data**. Each date pairs a blue time bar with a stacked download and upload bar. Each scale uses its own peak. Select a date to filter devices even when traffic measurements are missing. Other views include Time online, Data usage (stacked download and upload), Download, Upload and a separate Cellular WAN graph. Data summaries show measured totals, average per measured day, highest day and top client. Choose a client traffic bar to show devices with positive traffic for that metric on that date. Device details include the same four client metrics. Tables and CSV include download, upload and combined data. Values use decimal units and CSV uses bytes. Sorting still defaults to status and time online.
 
 * A dash means no measurement. Zero means a pair of readings showed no increase. Client traffic is aggregated by MAC and local date. Connection filters select devices and their entire daily traffic across connections. Hourly selections cannot show daily bytes as hourly measurements.
 * The collector tries GL.iNet cumulative counters, optional nlbwmon (the nlbw CLI with timeout), then access point station counters. Wi-Fi includes local traffic and reports AP transmit as client download. Wired clients need a GL counter or nlbwmon. Counters and hardware offload vary by firmware. Different sources may cover different traffic and combined client totals are estimates.
@@ -51,11 +51,11 @@ After an upgrade or collector restart, an open session can resume on the same bo
 
 [GitHub Actions](https://github.com/changsisu/luci-app-client-history/actions/workflows/build.yml) tests branches and pull requests and uploads an artifact with the IPK, APK, probe and checksums. [Releases](https://github.com/changsisu/luci-app-client-history/releases) are published only after successful builds and checksum verification. A normal branch push or blank manual dispatch does not publish.
 
-To release a new version, set the Version line in `control` to e.g. `0.9.3-1`, update the changelog, commit and push the changes, then tag that commit.
+To release a new version, set the Version line in `control` to e.g. `0.9.4-1`, update the changelog, commit and push the changes, then tag that commit.
 
 ```sh
-git tag -a v0.9.3 -m "Client History 0.9.3"
-git push origin v0.9.3
+git tag -a v0.9.4 -m "Client History 0.9.4"
+git push origin v0.9.4
 ```
 
 Use a fresh vMAJOR.MINOR.PATCH matching the upstream part of Version. The workflow rejects mismatches and malformed v-tags. Alternatively, run the workflow manually on main and enter a new matching publish_tag. Only the release job gets contents write permission. No separate token is needed. Packages are unsigned.
@@ -71,7 +71,7 @@ Before installing, copy the probe archive to /tmp on the router and run as root 
 ```sh
 cd /tmp
 mkdir -p ch-probe
-tar xzf client-history-probe-0.9.3.tar.gz -C ch-probe
+tar xzf client-history-probe-0.9.4.tar.gz -C ch-probe
 sh ch-probe/probe.sh
 ```
 
@@ -93,14 +93,14 @@ For GL.iNet 23.05.4 with opkg run
 
 ```sh
 opkg update
-opkg install /tmp/luci-app-client-history_0.9.3-1_all.ipk
+opkg install /tmp/luci-app-client-history_0.9.4-1_all.ipk
 ```
 
 For OpenWrt 25.12 with apk run
 
 ```sh
 apk update
-apk add --allow-untrusted /tmp/luci-app-client-history-0.9.3-r1.apk
+apk add --allow-untrusted /tmp/luci-app-client-history-0.9.4-r1.apk
 ```
 
 The APK is unsigned. Only use that flag for a local build you trust. If dependencies are missing, resolve them from matching firmware feeds before continuing.
@@ -148,7 +148,7 @@ The service validates the database at startup. A pre-upgrade backup and periodic
 
 CI runs browser tests against the packaged SDK4 and LuCI adapters with simulated RPC data, including filtering, aliases, mobile layout, exports and session errors. Unit tests cover timezones, daylight saving transitions, cross-midnight sessions and heatmap counts. CI runs collector fixtures against two pinned ucode revisions. SQLite tests exercise schema upgrades, RAM buffering, unchanged checkpoints, disconnect grace, roaming, backup rotation, corruption recovery, limits and missing mounts. A daemon test uses mock router I/O with the real SQLite CLI, RPC queries and shutdown flush. Node and Lua tests cover SDK4 requests, session errors and input validation. Package tests extract and compare both payloads and check APK metadata and SDK4 menu hooks. These checks cannot establish live radio behavior, firmware login compatibility or actual flash endurance.
 
-## Upgrade and recovery checklist for 0.9.3
+## Upgrade and recovery checklist for 0.9.4
 
 1. On either dashboard open **Backup & recovery**. Check database integrity, storage status, free space and the reported system backup list. The package registers both the internal database and UCI configuration with keep.d. A positive result checks the current sysupgrade list only. Vendor updaters and resets can discard both. Check that your firmware has room for the backup.
 2. Choose **Prepare for upgrade**. This checkpoints persistent history and downloads a compressed logical snapshot. RAM mode only downloads. If a checkpoint fails, use Download backup. Save the file outside the router and verify it using Verify and preview before flashing. Do not restore during this check. Back up router settings separately.

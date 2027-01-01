@@ -7,7 +7,7 @@ function mountHistory(root,request) {
   const nominal=x=>x||'—';
   const blank=()=>({q:'',ip:'',mac:'',link:'',state:'',category:'',flag:''});
   const rows=r=>Array.isArray(r.rows)?r.rows:[];
-  let received=0,metric='seconds',traffic=[],overviewTraffic,cycleDay=1,cellDevice='auto',meters='';
+  let received=0,metric='combined',traffic=[],overviewTraffic,cycleDay=1,cellDevice='auto',meters='';
   const defaultOrder=()=>[{key:'status',desc:true},{key:'duration',desc:true}];
   let order=defaultOrder();
   let clock,cal,info={},db=new Map(),sessions=[],events=[],retention=0,health={};
@@ -208,17 +208,19 @@ function mountHistory(root,request) {
   function usage(days,individual=false){
     const t=individual?trafficTotals(traffic.filter(r=>r.client===detail)):overviewTraffic;
     const mode=individual&&metric==='cell'?'data':metric;
-    const options=[['seconds','Time online'],['data','Data usage'],['rx','Download'],['tx','Upload']];
+    const options=[['combined','Time + data'],['seconds','Time online'],['data','Data usage'],['rx','Download'],['tx','Upload']];
     if(!individual)options.push(['cell','Cellular WAN']);
     const picker=select(options,mode,v=>{metric=v;selection=null;page=0;draw();});
     picker.setAttribute('aria-label','Daily usage metric');
-    const chart=e('div','bars'),time=mode==='seconds',cell=mode==='cell';
+    const combined=mode==='combined';
+    const chart=e('div',combined?'bars combined':'bars'),time=mode==='seconds',cell=mode==='cell';
     const items=days.map(d=>{
       const amount=(cell?t.cell:t.days).get(d.day);
-      const value=time?d.seconds:amount?.[cell?'data':mode];
+      const value=time?d.seconds:amount?.[cell||combined?'data':mode];
       return {d,amount,value};
     });
     const max=Math.max(1,...items.map(r=>r.value||0));
+    const peakTime=Math.max(0,...days.map(d=>d.seconds));
     for(const {d,amount,value} of items){
       const fill=e('span','bar-fill');
       fill.style.height=100*(value||0)/max+'%';
@@ -234,16 +236,25 @@ function mountHistory(root,request) {
         }
       }
       const caption=time?(value?duration(value):'—'):byteLabel(value);
-      const column=e('div','bar-col',muted(caption),e('div','bar-track',fill),muted(d.day.slice(5).replace('-','/')));
-      const text=d.day+' · '+(time?duration(value):amount?caption+' · Download '+byteLabel(amount.rx)+' · Upload '+byteLabel(amount.tx):'No sample');
+      const track=e('div','bar-track',fill);
+      const column=e('div','bar-col',muted(caption),track,muted(d.day.slice(5).replace('-','/')));
+      const elapsed=duration(d.seconds);
+      if(combined){
+        const online=e('span','bar-fill online-fill');
+        online.style.height=100*d.seconds/Math.max(1,peakTime)+'%';
+        track.prepend(online);
+        column.prepend(e('div','time-label',elapsed));
+      }
+      const breakdown=amount?'Total '+byteLabel(amount.data)+' · Download '+byteLabel(amount.rx)+' · Upload '+byteLabel(amount.tx):'No data sample';
+      const text=d.day+' · '+(combined||time?'Time online '+elapsed:'')+(combined?' · ':'')+(time?'':breakdown);
       const bar=btn(column,()=>{
         if(individual){focusDay=d.day;draw();}
         else {selection=selection===d.day?null:d.day;page=0;draw();}
       },'usage-bar'+((individual?focusDay:selection)===d.day?' chosen':''),text);
-      bar.disabled=cell||(!time&&value==null);
+      bar.disabled=cell||(!combined&&!time&&value==null);
       chart.append(bar);
     }
-    const legend=row(e('span','legend-rx','● Download'),e('span','legend-tx','● Upload'),muted('— No measurement'));
+    const legend=row(combined&&e('span','time-label','● Time online'),e('span','legend-rx','● Download'),e('span','legend-tx','● Upload'),muted('— No measurement'));
     const summary=time?muted('Tallest bar · '+duration(Math.max(0,...days.map(d=>d.seconds)))):
       cell?muted('Cellular WAN · '+byteLabel(t.mobile)+' · Whole interface, independent of device filters.'):
       e('div','usage-totals',
@@ -255,6 +266,7 @@ function mountHistory(root,request) {
         !individual&&stat('Top device',t.leader?name({mac:t.leader[0]}):'—',byteLabel(t.leader?.[1].data)));
     return panel(between(title('Daily usage'),picker),
       time?muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter devices.'):legend,
+      combined&&muted('Time and data use separate scales. '+(individual?'Select a day to inspect its timeline.':'Select a day to filter devices.')),
       chart,summary,!time&&!cell&&muted(t.sources.size?'Sources · '+[...t.sources].join(', ')+' · Wi-Fi can include local transfers.':'No measured device traffic in these dates. Tracking requires two compatible readings.'));
   }
   function attachTraffic(groups,records,includeMissing=false){

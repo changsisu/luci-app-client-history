@@ -1,3 +1,10 @@
+# 0.9.4
+
+- Show time online and data usage together by default on the GL.iNet and LuCI dashboards and in device details.
+- Pair a blue time bar with stacked download and upload bars for each day. Time and bytes use independent scales.
+- Keep dates selectable when traffic readings are missing. Preserve the separate metric views and cellular WAN graph.
+- Test combined chart labels, filtering and compatibility with backups from 0.9.0 through 0.9.3.
+
 # 0.9.3
 
 - Add daily traffic charts, usage summaries, per-device byte totals, sortable columns and CSV fields to GL.iNet and LuCI.
