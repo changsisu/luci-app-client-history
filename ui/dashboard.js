@@ -7,9 +7,9 @@ function mountHistory(root,request) {
   const nominal=x=>x||'—';
   const blank=()=>({q:'',ip:'',mac:'',link:'',state:'',category:'',flag:''});
   const rows=r=>Array.isArray(r.rows)?r.rows:[];
-  let grouped=true,received=0;
-  let sortKey='duration',descending=true;
-  const openGroups=new Map();
+  let received=0;
+  const defaultOrder=()=>[{key:'status',desc:true},{key:'duration',desc:true}];
+  let order=defaultOrder();
   let clock,cal,info={},db=new Map(),sessions=[],events=[],retention=0,health={};
   let from,to,today,selection=null,page=0,tab='Overview',detail=null,aliasDraft='',past=[],cursor=[0];
   let filters=blank(),expanded=false,loading=false,stale=false,disposed=false,notice='',seq=0;
@@ -67,7 +67,7 @@ function mountHistory(root,request) {
     controls();draw();
   }
   function controls() {
-    nav.replaceChildren(...['Overview','Sessions','Devices','Imports','Settings','Backup & recovery'].map(t=>
+    nav.replaceChildren(...['Overview','Devices','Imports','Settings','Backup & recovery'].map(t=>
       btn(t,()=>switchTab(t),!detail&&tab===t?'chosen':'')));
     tools.replaceChildren();
     if(detail||tab==='Settings'||tab==='Backup & recovery')return;
@@ -84,7 +84,6 @@ function mountHistory(root,request) {
       label('Group contains',input('text',filters.category,update('category'),'Group name')),
       label('MAC contains',input('text',filters.mac,update('mac'),'AA:BB:CC')),
       label('IP contains',input('text',filters.ip,update('ip'),'192.168.8.'))));
-    if(tab==='Devices') {tools.append(muted('All known devices · Filters use the latest recorded connection.'));return;}
     const presets=e('div','actions');
     for(const n of [1,7,30]){
       const first=shift(today,1-n);
@@ -104,9 +103,8 @@ function mountHistory(root,request) {
     const dates=row(month,start,'–',end);
     start.setAttribute('aria-label','Start date');end.setAttribute('aria-label','End date');
     const range=e('div','gap',between(presets,dates));
-    if(tab==='Overview')tools.prepend(range);
+    if(tab==='Overview'||tab==='Devices')tools.prepend(range);
     else tools.append(range);
-    if(tab==='Sessions')tools.append(muted('Select up to 31 days. Session times use the router timezone.'));
   }
   function setRange(a,b) {
     if(!a||!b||a<'2024-01-01'||b>today||a>b||b>shift(a,30)){
@@ -114,13 +112,13 @@ function mountHistory(root,request) {
     }
     from=a;to=b;selection=null;page=0;notice='';controls();draw();refresh();
   }
-  function table(head,items,make,limit=40,expand=null,local=null) {
+  function table(head,items,make,limit=40,cards=false) {
     if(!items.length)return e('div','empty','No matching records.');
-    const start=Math.min(local?local.index:page,Math.floor((items.length-1)/limit))*limit;
+    const start=Math.min(page,Math.floor((items.length-1)/limit))*limit;
     const tr=(values,tag)=>e('tr','',values.map(v=>e(tag,'',v==null||v===''?'—':v)));
     const box=e('div','wrap',e('table','',e('thead','',tr(head,'th')),
-      e('tbody','',items.slice(start,start+limit).flatMap(r=>{const line=tr(make(r),'td');return expand?[line,...expand(r)]:[line];}))));
-    if(expand){
+      e('tbody','',items.slice(start,start+limit).map(r=>tr(make(r),'td')))));
+    if(cards){
       box.classList.add('groups');
       for(const line of box.querySelector('table').tBodies[0].rows){
         if(line.cells.length===1)continue;
@@ -130,7 +128,7 @@ function mountHistory(root,request) {
     }
     const result=e('div','',box);
     if(items.length>limit) {
-      const prev=btn('Previous',()=>{if(local)local.change(-1);else{page--;draw();}}),next=btn('Next',()=>{if(local)local.change(1);else{page++;draw();}});
+      const prev=btn('Previous',()=>{page--;draw();}),next=btn('Next',()=>{page++;draw();});
       prev.disabled=start===0;next.disabled=start+limit>=items.length;
       result.append(between(muted((start+1)+'–'+Math.min(start+limit,items.length)+' of '+items.length),row(prev,next)));
     }
@@ -217,7 +215,7 @@ function mountHistory(root,request) {
       },'usage-bar'+((individual?focusDay:selection)===d.day?' chosen':''),text);
       chart.append(bar);
     }
-    return panel(title('Daily usage'),muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter sessions.'),chart,
+    return panel(title('Daily usage'),muted(individual?'Select a date to inspect its timeline.':'Total device time per day · Select a bar to filter devices.'),chart,
       muted(days.length?'Tallest bar · '+duration(Math.max(...days.map(d=>d.seconds))):''));
   }
   function timeline(days){
@@ -266,36 +264,66 @@ function mountHistory(root,request) {
     const seconds=total(node.group);
     node.textContent=span(seconds);
   }
+  const columns={status:'Status',duration:'Time online',device:'Device',connection:'Connection',ip:'IP address',seen:'Last seen',favourite:'Favourite'};
+  function lastSeen(g){
+    const d=current(g.mac);
+    return d.last_observed||g.latest.last_seen||0;
+  }
+  function relativeSeen(g){
+    const t=lastSeen(g),age=Math.max(0,info.now-t);
+    const value=current(g.mac).state==='online'?'Now':!t?'—':age<60?'Just now':
+      age<3600?Math.floor(age/60)+' min ago':age<86400?Math.floor(age/3600)+' h ago':
+      age<604800?Math.floor(age/86400)+' d ago':stamp(t).slice(0,10);
+    const node=e('span','',value);
+    if(t)node.title=stamp(t);
+    return node;
+  }
   function sortGroups(groups){
-    const read={duration:total,device:name,count:g=>g.rows.length,status:g=>current(g.mac).state}[sortKey];
-    const values=new Map(groups.map(g=>[g,read(g)]));
+    const rank={online:3,idle:2,offline:1,unknown:0};
+    const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+    const values=new Map(groups.map(g=>{
+      const d=current(g.mac);
+      return [g,{status:rank[d.state]||0,duration:total(g),device:name(g),seen:lastSeen(g),
+        connection:connection(g.latest.iface).textContent,ip:g.latest.ip||'',favourite:+!!d.favourite}];
+    }));
     return groups.sort((a,b)=>{
-      const pinned=(current(b.mac).favourite||0)-(current(a.mac).favourite||0);
-      if(pinned)return pinned;
-      const x=values.get(a),y=values.get(b);
-      const cmp=typeof x==='number'?x-y:String(x).localeCompare(y,undefined,{numeric:true,sensitivity:'base'});
-      return (descending?-cmp:cmp)||a.mac.localeCompare(b.mac);
+      for(const {key,desc} of order){
+        const x=values.get(a)[key],y=values.get(b)[key];
+        const cmp=typeof x==='number'?x-y:collator.compare(x,y);
+        if(cmp)return desc?-cmp:cmp;
+      }
+      return a.mac.localeCompare(b.mac);
     });
   }
+  function sortControls(){
+    const bar=e('div','row sort-order');
+    const redraw=()=>{page=0;draw();};
+    const rule=key=>({key,desc:!['device','connection','ip'].includes(key)});
+    order.forEach(({key,desc},i)=>{
+      const field=select(Object.entries(columns),key,v=>{
+        const other=order.findIndex(r=>r.key===v);
+        if(other>=0) [order[i],order[other]]=[order[other],order[i]];
+        else order[i]=rule(v);
+        redraw();
+      });
+      field.setAttribute('aria-label',i?'Sort priority '+(i+1):'Sort devices by');
+      const direction=btn(desc?'↓ Desc':'↑ Asc',()=>{order[i].desc=!desc;redraw();},'',
+        columns[key]+(desc?' descending':' ascending')+', reverse order');
+      bar.append(row(muted(i?'Then by':'Sort by'),field,direction,
+        order.length>1?btn('×',()=>{order.splice(i,1);redraw();},'link','Remove '+columns[key]+' sort'):null));
+    });
+    const next=Object.keys(columns).find(key=>!order.some(r=>r.key===key));
+    if(next)bar.append(btn('+ Add sort',()=>{order.push(rule(next));redraw();},'link'));
+    bar.append(btn('Reset sort',()=>{order=defaultOrder();redraw();},'link'));
+    return bar;
+  }
   function groupTable(groups){
-    return table(['Device','Connection','IP address','Total duration','Sessions','Status'],groups,g=>{
-      const d=current(g.mac),open=openGroups.has(g.mac);
-      const toggle=btn((open?'▾ ':'▸ ')+g.rows.length,()=>{
-        if(open)openGroups.delete(g.mac);else openGroups.set(g.mac,0);
-        draw();
-      },'link',(open?'Collapse ':'Expand ')+name(g)+' sessions');
-      toggle.setAttribute('aria-expanded',String(open));
+    return table(['Device','Connection','IP address','Time online','Last seen','Status'],groups,g=>{
       const duration=e('strong','total-time');
       duration.group=g;
       renderTotal(duration);
-      return [deviceLink(g),connection(g.latest.iface),g.latest.ip,duration,toggle,badge(d.state)];
-    },40,g=>{
-      if(!openGroups.has(g.mac))return [];
-      const index=Math.min(openGroups.get(g.mac),Math.floor((g.rows.length-1)/40));
-      const cell=e('td','nested',muted('First in range '+stamp(g.first)+' · Last in range '+stamp(g.last)),sessionTable(g.rows,true,{index,change:delta=>{openGroups.set(g.mac,index+delta);draw();}}));
-      cell.colSpan=6;
-      return [e('tr','',cell)];
-    });
+      return [deviceLink(g),connection(g.latest.iface),g.latest.ip,duration,relativeSeen(g),badge(current(g.mac).state)];
+    },40,true);
   }
   function outcome(r){
     if(r.ended==null)return badge(stale?'unknown':r.state||'online');
@@ -313,21 +341,20 @@ function mountHistory(root,request) {
     return e('div','',e('span','tag '+(interrupted?'status-idle':'status-unknown'),
       interrupted?'Monitoring interrupted':disconnected?'Disconnected':'Completed'),muted(reason||r.reason||''));
   }
-  function sessionTable(items,full=false,local=null) {
-    return table(full?['Started','Last seen','Interface','IP','Duration','Outcome']:
-      ['Device','Interface','IP','Started','Last seen','Duration','Outcome'],items,r=>{
+  function sessionTable(items) {
+    return table(['Started','Last seen','Interface','IP','Duration','Outcome'],items,r=>{
       const times=[stamp(r.start),stamp(r.last_seen)],net=[connection(r.iface),r.ip];
       if(r.moves)net[0]=e('div','',net[0],r.moves.split('\n').map(line=>
         muted(stamp(Number(line.split(' ')[0]))+' · '+line.slice(line.indexOf(' ')+1))));
       const duration=r.ended==null && !stale && r.state==='online'?runningTime(r.start,r.state):span(Math.max(0,r.last_seen-r.start));
-      return [...(full?[...times,...net]:[deviceLink(r),...net,...times]),duration,outcome(r)];
-    },40,null,local);
+      return [...times,...net,duration,outcome(r)];
+    });
   }
   function heatmap(stats){
     const grid=e('div','grid',e('span'));
     const peak=Math.max(...stats.grid);
     const tone=n=>ramp[n?Math.ceil(5*n/peak):0];
-    const hint=muted('Select an hour to inspect matching sessions.');
+    const hint=muted('Select an hour to inspect matching devices.');
     for(let i=0;i<24;i++)grid.append(e('span','',pad(i)));
     stats.grid.forEach((n,k)=>{
       if(k%24===0)grid.append(e('span','',weekdays[Math.floor(k/24)]));
@@ -362,7 +389,7 @@ function mountHistory(root,request) {
   function rankings(stats){
     const items=[...stats.clients.values()].sort((a,b)=>b.seconds-a.seconds).slice(0,5);
     const box=panel(title('Most active devices'),muted('Observed time in range'));
-    if(!items.length)box.append(e('div','empty','No sessions in this range.'));
+    if(!items.length)box.append(e('div','empty','No activity in this range.'));
     for(const r of items) {
       const fill=e('div','fill');fill.style.width=(100*r.seconds/Math.max(1,items[0].seconds))+'%';
       box.append(e('div','rank',between(btn(name(r),()=>openDevice(r.mac),'link'),muted(span(r.seconds))),e('div','rail',fill)));
@@ -389,14 +416,18 @@ function mountHistory(root,request) {
       return matches(r,d,filters)&&(!filters.flag||(filters.flag==='fav'?d.favourite:newDevice(d)))&&
         (d.category||'').toLowerCase().includes(filters.category.toLowerCase());
     };
-    const devices=[...db.values()].filter(ok).sort((a,b)=>(b.favourite||0)-(a.favourite||0));
+    const devices=[...db.values()].filter(ok);
+    if(rangeKey!==from+to){body.append(e('div','empty','Loading activity…'));return;}
     if(tab==='Devices'){
-      body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(devices,'devices'))),
-        table(['Device','Current state','IP address','Interface','First recorded','Last seen'],devices,
-          r=>[deviceLink(r),badge(r.state),r.ip,connection(r.iface),stamp(r.first_observed),stamp(r.last_observed)])));
+      const byMac=new Map(deviceGroups(sessions,cal,null).map(g=>[g.mac,g]));
+      const groups=sortGroups(devices.map(d=>{
+        const g=byMac.get(d.mac);
+        return {...(g||{mac:d.mac,seconds:0,liveEnd:0}),latest:{...g?.latest,iface:d.iface,ip:d.ip,last_seen:g?.latest.last_seen||0}};
+      }));
+      body.append(panel(between(title('Known devices · '+devices.length),btn('Export CSV',()=>exportRows(groups.map(g=>current(g.mac)),'devices'))),
+        sortControls(),muted('All known devices · Time online uses the selected dates. Filters use the latest connection.'),groupTable(groups)));
       return;
     }
-    if(rangeKey!==from+to){body.append(e('div','empty','Loading activity…'));return;}
     if(tab==='Imports'){
       const found=events.filter(ok);
       body.append(panel(between(title('Imported observations · '+found.length),btn('Export CSV',()=>exportRows(found,'imports'))),
@@ -420,12 +451,12 @@ function mountHistory(root,request) {
       if(!prefs.summary)body.append(e('div','metrics',
         stat('Online now',stale?'—':active,devices.length+' known devices'),
         stat('Unique devices',stats.clients.size,'Selected dates'),
-        stat('Sessions',found.length,'Overlapping the range'),
+        stat('Average online time',allGroups.length?span(stats.seconds/allGroups.length):'—','Per device in range'),
         stat('Device hours',(stats.seconds/3600).toFixed(1),'Sum of observed time')),
         e('div','metrics',
           stat('Peak simultaneous',summary.peak,summary.at?stamp(summary.at):'No activity'),
           stat('New devices',devices.filter(newDevice).length,'First known in 24 hours'),
-          stat('Favourites',devices.filter(d=>d.favourite).length,'Pinned devices'),
+          stat('Favourites',devices.filter(d=>d.favourite).length,'Starred devices'),
           stat('Groups',new Set(devices.map(d=>d.category).filter(Boolean)).size,'Named groups')));
       const coverage=h.elapsed>0?Math.min(100,100*h.monitored/h.elapsed).toFixed(1)+'%':'—';
       const monitor=panel(title('Monitoring'),e('div','fields',
@@ -440,26 +471,15 @@ function mountHistory(root,request) {
     }
     const list=stats.selected;
     const picked=typeof selection==='number'?weekdays[Math.floor(selection/24)]+' '+pad(selection%24)+':00':selection;
-    const groups=grouped?sortGroups(allGroups&&selection==null?allGroups:deviceGroups(list,cal,selection)):[];
-    const view=select([['group','Grouped by device'],['rows','Individual sessions']],grouped?'group':'rows',v=>{grouped=v==='group';page=0;draw();});
-    view.setAttribute('aria-label','Session view');
-    const options=row(view);
-    if(grouped){
-      const sort=select([['duration','Total duration'],['device','Device name'],['count','Session count'],['status','Status']],sortKey,v=>{
-        sortKey=v;descending=v==='duration'||v==='count';page=0;draw();
-      });
-      sort.setAttribute('aria-label','Sort devices by');
-      const direction=btn(descending?'↓ Descending':'↑ Ascending',()=>{descending=!descending;page=0;draw();});
-      options.append('Sort by',sort,direction);
-    }
-    const exportCSV=()=>grouped?exportRows(groups.map(g=>({
+    const groups=sortGroups(selection==null?allGroups:deviceGroups(list,cal,selection));
+    const exportCSV=()=>exportRows(groups.map(g=>({
       mac:g.mac,iface:g.latest.iface,ip:g.latest.ip,duration_seconds:total(g),
       sessions:g.rows.length,state:current(g.mac).state,first_in_range:g.first,last_in_range:g.last
-    })),'totals'):exportRows(list,'sessions');
-    const box=panel(between(row(title(grouped?'Devices · '+groups.length+' / '+list.length+' sessions':'Sessions · '+list.length),
+    })),'totals');
+    const box=panel(between(row(title('Devices · '+groups.length),
       picked?btn(picked+' ×',()=>{selection=null;page=0;draw();},'chosen'):null),
-      btn('Export CSV',exportCSV,'primary')),options);
-    box.append(muted((grouped?'Expand a session count for dates and individual records. CSV exports device totals.':'CSV exports individual sessions.')+' Wired activity is estimated.'),grouped?groupTable(groups):sessionTable(list));
+      btn('Export CSV',exportCSV,'primary')),sortControls(),
+      muted('Time online excludes gaps. Wired activity is estimated. Select a device for its timeline and history.'),groupTable(groups));
     // Keep the search input mounted while typing and put matches before charts.
     if(tab==='Overview' && selection===null && Object.values(filters).some(v=>v.trim())){
       body.prepend(box);
@@ -517,9 +537,9 @@ function mountHistory(root,request) {
       muted('Local names take precedence over imported names. Clearing restores the original name.'));
     const daily=activity(range,cal).days;
     body.append(btn('‹ Back to '+tab,()=>switchTab(tab),'link'),detailPanel,
-      panel(between(title('Activity · '+from+' – '+to),muted(range.length+' sessions · '+span(daily.reduce((sum,day)=>sum+day.seconds,0))))),
+      panel(between(title('Activity · '+from+' – '+to),row(muted(span(daily.reduce((sum,day)=>sum+day.seconds,0))),btn('Export sessions CSV',()=>exportRows(range,'sessions'))))),
       usage(daily,true),timeline(daily),
-      panel(between(title('All retained sessions'),row(back,next)),muted('Newest first · Batch '+cursor.length),sessionTable(list,true)));
+      panel(between(title('All retained sessions'),row(back,next)),muted('Newest first · Batch '+cursor.length),sessionTable(list)));
   }
   async function maintenance(){
     const area=e('div','maintenance'), status=e('div','notice','Checking database and firmware preservation…');

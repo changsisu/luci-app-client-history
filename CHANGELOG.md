@@ -1,3 +1,10 @@
+# 0.9.2
+
+- Show one row per device on GL.iNet and LuCI. Replace the Sessions tab, view selector, expandable counts and session summary card with device totals, relative last seen and average online time.
+- Sort by Status descending and then Time online descending by default. Add, reverse, swap or remove sort fields on Overview and Devices. Favourites no longer override status.
+- Keep the timeline, detailed records and per-device CSV download in device details. Existing history is preserved.
+- Accept backups from 0.9.0, 0.9.1 and 0.9.2.
+
 # 0.9.1
 
 - On GL.iNet and LuCI, searching or filtering the Overview brings matching devices or sessions directly below the filters. Clearing all filters restores the charts above the list.

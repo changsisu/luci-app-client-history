@@ -1,5 +1,5 @@
 Package: luci-app-client-history
-Version: 0.9.1-1
+Version: 0.9.2-1
 Architecture: all
 Maintainer: Local build
 Depends: ucode, ucode-mod-ubus, ucode-mod-fs, ucode-mod-uci, rpcd, sqlite3-cli, jsonfilter, ubus, uci

@@ -17,6 +17,7 @@ with sync_playwright() as p:
   window.module={exports:{}};
   const now=1798434000;
   const devs=['Office laptop','Studio tablet','Living room TV','Printer','Kitchen speaker','Test phone'].map((name,i)=>({name,known_since:now-20,hostname:name,mac:'02:00:11:33:44:5'+i,iface:['Wired / lan1','wlan0 / 5GHz','wlan1 / 2.4GHz','Wired / lan2','wlan0 / 5GHz','wlan2 / 6GHz'][i],ip:'192.168.8.'+(20+i),associated_since:i===0?now-125:null,current_start:i<4?now-60:null,online:i<4?1:0,state:i<4?'online':'offline',first_observed:now-1000000,last_observed:now-5}));
+  devs[5].favourite=1;devs[5].last_observed=now-3600;
   const sessions=[];
   for(let i=0;i<70;i++){let start=now-8000-i*7400; sessions.push({...devs[(i*7)%6],id:80-i,start,last_seen:start+(i%5+1)*1200,ended:start+6000,reason:'Disconnected'});}
   Object.assign(sessions[0],{start:now-15,last_seen:now,ended:null,reason:null,moves:'1798433990 wlan1 → wlan0'});
@@ -67,28 +68,34 @@ with sync_playwright() as p:
   assert page.locator('h2 .tag').inner_text().startswith('v')
   assert not page.get_by_text('Wi-Fi association',exact=True).count()
   assert page.locator('.summary-row').first.locator('td').count()==6
+  assert not page.get_by_role('button',name='Sessions',exact=True).count()
+  assert not page.get_by_label('Session view').count()
+  assert page.get_by_text('Average online time',exact=True).count()
+  assert page.get_by_text('1 h ago',exact=True).count()
+  assert page.locator('.groups th').all_text_contents()==['Device','Connection','IP address','Time online','Last seen','Status']
   sort=page.get_by_label('Sort devices by')
+  second=page.get_by_label('Sort priority 2')
+  assert sort.input_value()=='status' and second.input_value()=='duration'
+  states=page.locator('.summary-row td:last-child')
+  assert states.all_text_contents()==['online']*4+['offline']*2
+  click('Status descending, reverse order')
+  assert states.all_text_contents()==['offline']*2+['online']*4
+  click('Reset sort')
+  second.select_option('device')
+  assert page.locator('.summary-row').first.get_by_text('Living room TV').count()
+  click('Device ascending, reverse order')
+  assert page.locator('.summary-row').first.get_by_text('Studio tablet').count()
+  click('+ Add sort')
+  assert page.get_by_label('Sort priority 3').input_value()=='duration'
+  click('Remove Time online sort')
   sort.select_option('device')
-  assert page.locator('.summary-row').first.get_by_text('Kitchen speaker').count()
-  click('↑ Ascending')
-  assert page.locator('.summary-row').first.get_by_text('Test phone').count()
-  sort.select_option('status')
-  assert page.locator('.summary-row').first.get_by_text('offline').count()
-  sort.select_option('count')
-  sort.select_option('duration')
+  assert second.input_value()=='status'
+  click('Reset sort')
   live=page.locator('.summary-row').filter(has_text='Office laptop').locator('.total-time')
   before=live.inner_text()
   page.wait_for_function('v=>Array.from(document.querySelectorAll(".summary-row")).some(r=>r.innerText.includes("Office laptop") && r.querySelector(".total-time").innerText!==v)',arg=before)
   assert page.evaluate("Array.from(document.querySelectorAll('.summary-row td')).every(c=>c.scrollWidth<=c.clientWidth+1)")
-  click('Expand Office laptop sessions')
-  assert page.locator('td.nested tbody tr').count()>1
-  assert 'wlan1 → wlan0' in page.locator('td.nested').inner_text()
-  click('Collapse Office laptop sessions')
-  page.get_by_label('Session view').select_option('rows')
-  assert page.locator('tbody tr').count()>6
-  assert page.get_by_text('Disconnected',exact=True).count()
-  assert not page.locator('td .status-offline').count()
-  page.get_by_label('Session view').select_option('group')
+  assert not page.get_by_text('Disconnected',exact=True).count()
   assert page.locator('td .status-online').count() and page.locator('td .status-offline').count()
   assert page.locator('td [title="wlan0 / 5GHz"]').first.inner_text()=='5 GHz'
   assert page.locator('td [title="Wired / lan1"]').first.inner_text()=='Ethernet · LAN 1'
@@ -121,18 +128,24 @@ with sync_playwright() as p:
   page.get_by_text('Local alias cleared.',exact=True).wait_for()
   click('‹ Back to Devices')
   click('Reset')
-  click('Sessions')
+  click('Overview')
   with page.expect_download() as d:click('Export CSV')
   with open(d.value.path()) as f:
    totals=list(csv.DictReader(f))
    assert len(totals)==6 and sum(int(r['sessions']) for r in totals)==70
    assert all(int(r['duration_seconds'])>0 for r in totals)
-  page.get_by_label('Session view').select_option('rows')
-  with page.expect_download() as raw:click('Export CSV')
+   assert [r['state'] for r in totals]==['online']*4+['offline']*2
+   for state in ['online','offline']:
+    seconds=[int(r['duration_seconds']) for r in totals if r['state']==state]
+    assert seconds==sorted(seconds,reverse=True)
+  click('Office laptop')
+  page.get_by_text('All retained sessions').wait_for()
+  assert 'wlan1 → wlan0' in page.locator('tbody').inner_text()
+  with page.expect_download() as raw:click('Export sessions CSV')
   with open(raw.value.path()) as f:
    records=list(csv.DictReader(f))
-   assert len(records)==70 and 'start' in records[0]
-  page.get_by_label('Session view').select_option('group')
+   assert len(records)==12 and 'start' in records[0]
+   assert {r['mac'] for r in records}=={'02:00:11:33:44:50'}
   print(platform,d.value.suggested_filename,raw.value.suggested_filename)
   click('Backup & recovery')
   page.get_by_text('Database and configuration listed').wait_for()
@@ -149,8 +162,9 @@ with sync_playwright() as p:
   if os.getenv('PREVIEW'): page.screenshot(path=platform+'-mobile.png')
   assert page.evaluate('document.documentElement.scrollWidth')<=370
   assert page.locator('.groups').evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
-  click('Expand Office laptop sessions')
-  assert page.locator('td.nested').get_by_text('First in range',exact=False).count()
+  assert page.locator('.summary-row').count()==6
+  page.get_by_label('Sort priority 2').select_option('ip')
+  assert page.locator('.summary-row').first.get_by_text('Office laptop').count()
   assert page.evaluate('document.documentElement.scrollWidth')<=370
   page.evaluate('()=>window.fail=true')
   click('Refresh')
