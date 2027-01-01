@@ -1,3 +1,9 @@
+# 0.9.6
+
+- Show download (↓) and upload (↑) amounts directly below each measured daily total in Time + data on GL.iNet and LuCI.
+- Keep the single bar and day filter. Remove the overlapping hover tooltip while preserving the detailed accessible label.
+- Test visible amounts at mobile and desktop widths and check backup compatibility through 0.9.5.
+
 # 0.9.5
 
 - Show one bar per day in Time + data on GL.iNet and LuCI. Height represents time online and colors show the download and upload shares.

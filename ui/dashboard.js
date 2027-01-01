@@ -243,6 +243,11 @@ function mountHistory(root,request) {
         const brief=d.seconds>=60?duration(Math.floor(d.seconds/60)*60):elapsed;
         const label=e('div','day-values',e('span','',brief),e('span','day-data',caption));
         column.firstChild.replaceWith(label);
+        if(amount){
+          track.before(e('div','day-transfer',
+            e('span','legend-rx','↓ '+byteLabel(amount.rx)),
+            e('span','legend-tx','↑ '+byteLabel(amount.tx))));
+        }
       }
       const breakdown=amount?'Total '+byteLabel(amount.data)+' · Download '+byteLabel(amount.rx)+' · Upload '+byteLabel(amount.tx):'No data sample';
       const text=d.day+' · '+(combined||time?'Time online '+elapsed:'')+(combined?' · ':'')+(time?'':breakdown);
@@ -250,10 +255,11 @@ function mountHistory(root,request) {
         if(individual){focusDay=d.day;draw();}
         else {selection=selection===d.day?null:d.day;page=0;draw();}
       },'usage-bar'+((individual?focusDay:selection)===d.day?' chosen':''),text);
+      if(combined)bar.removeAttribute('title');
       bar.disabled=cell||(!combined&&!time&&value==null);
       chart.append(bar);
     }
-    const legend=row(combined&&muted('Height shows time online'),e('span','legend-rx','● Download'),e('span','legend-tx','● Upload'),muted('— No data reading'));
+    const legend=row(combined&&muted('Height shows time online'),e('span','legend-rx','↓ Download'),e('span','legend-tx','↑ Upload'),muted('— No data reading'));
     const summary=time?muted('Tallest bar · '+duration(Math.max(0,...days.map(d=>d.seconds)))):
       cell?muted('Cellular WAN · '+byteLabel(t.mobile)+' · Whole interface, independent of device filters.'):
       e('div','usage-totals',

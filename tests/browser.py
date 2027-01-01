@@ -56,6 +56,11 @@ with sync_playwright() as p:
   search=page.get_by_role('searchbox')
   for width in [370,1080]:
    page.set_viewport_size({'width':width,'height':1070})
+   amounts=page.locator('.combined .usage-bar').last.locator('.day-transfer')
+   amounts.scroll_into_view_if_needed()
+   assert amounts.is_visible() and amounts.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   assert amounts.locator('.legend-rx').inner_text()=='↓ 1 MB'
+   assert amounts.locator('.legend-tx').inner_text()=='↑ 500 KB'
    search.fill('Office laptop')
    assert page.locator('.summary-row').count()==1
    assert search.evaluate('el=>el===document.activeElement')
@@ -76,7 +81,8 @@ with sync_playwright() as p:
   assert page.locator('.combined .bar-fill').count()==7
   assert day.locator('.bar-fill').count()==1
   assert page.locator('.combined .time-only').count()
-  assert 'Download 1 MB' in day.get_attribute('title') and 'Upload 500 KB' in day.get_attribute('title')
+  assert day.get_attribute('title') is None
+  assert 'Download 1 MB' in day.get_attribute('aria-label') and 'Upload 500 KB' in day.get_attribute('aria-label')
   assert day.locator('.bytes-rx').bounding_box()['height'] > day.locator('.bytes-tx').bounding_box()['height']
   assert day.locator('.bytes-rx').count() and day.locator('.bytes-tx').count()
   assert 'Time online' in day.get_attribute('aria-label') and '1.5 MB' in day.inner_text()

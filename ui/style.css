@@ -117,3 +117,5 @@
 .ch7 .day-data{color:var(--hot)}
 .ch7 .combined button.usage-bar{min-width:108px;display:flex;flex-direction:column;justify-content:flex-end}
 .ch7 .combined .bar-col{width:100%}
+.ch7 .day-transfer{display:flex;flex-wrap:wrap;justify-content:center;gap:0 8px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ch7 .day-transfer span{display:inline-block}
